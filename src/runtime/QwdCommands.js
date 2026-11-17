@@ -121,6 +121,9 @@ const moveCommit = {
       !Array.isArray(ids) || !ids.length || ids.length > 7 || new Set(ids.map(String)).size !== ids.length) {
       return fail(ErrorCode.BAD_REQUEST, 'invalid move destination or group')
     }
+    if (data.expiresAt !== undefined && (!Number.isSafeInteger(data.expiresAt) || data.expiresAt <= Date.now())) {
+      return fail(ErrorCode.STALE_PLAN, 'move delivery deadline expired or invalid')
+    }
     if (data.expectedParticipants !== undefined && (!Array.isArray(data.expectedParticipants) ||
       data.expectedParticipants.length !== ids.length || new Set(data.expectedParticipants.map(item => String(item?.playerId))).size !== ids.length ||
       data.expectedParticipants.some(item => !item || !ids.map(String).includes(String(item.playerId)) || item.sessionId === undefined ||
@@ -141,6 +144,9 @@ const moveCommit = {
           playerId: player.uuid.toString(), sessionId: player.session.id, levelId: player.levelId, lvSeq: player.lvSeq } })
       }
       group.push(player)
+    }
+    if (group.some(player => player.levelId !== group[0].levelId)) {
+      return fail(ErrorCode.STALE_PLAN, 'move group spans different levels')
     }
     const bonded = bondedPeerConflict(group, context.players)
     if (bonded) return fail(ErrorCode.CONFLICT, 'bonded peer not included in move', bonded)

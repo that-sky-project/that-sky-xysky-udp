@@ -375,7 +375,7 @@ test('telemetry reports the actual level authority and hands it over after revoc
     [['second', true], ['third', false]])
 })
 
-test('telemetry live affinity fallback degrades to listActive on stores without list()', () => {
+test('telemetry never late-resolves raw affinity native ids', () => {
   const peer = { id: 2, uuid: { toString: () => 'b' }, session: { id: 9, isActive: () => true },
     lvSeq: 1, levelId: 10, lastSeenAt: 0, playerDelta: { decodedState: null, stats: {} } }
   const source = { id: 1, uuid: { toString: () => 'a' }, session: { id: 8, isActive: () => true },
@@ -385,18 +385,18 @@ test('telemetry live affinity fallback degrades to listActive on stores without 
   const telemetry = new QwdTelemetry({ players: { listActive: () => [source, peer] }, now: () => 0,
     publishTelemetry: (players, seq, framing) => frames.push({ players, seq, framing }) })
   telemetry.publish()
-  assert.deepEqual(frames[0].players[0].affinity, { b: 128 / 255 })
+  assert.deepEqual(frames[0].players[0].affinity, {}, 'raw net ids cannot become authoritative edges')
   assert.deepEqual(frames[0].players.map(player => player.isHost), [false, false])
 })
 
-test('telemetry live affinity fallback resolves through physical occupancy incl. MOVING peers', () => {
+test('telemetry retains resolved affinity to a physically present MOVING session', () => {
   const source = { id: 1, uuid: { toString: () => 'a' }, session: { id: 8, isActive: () => true },
     lvSeq: 1, levelId: 10, lastSeenAt: 0, playerDelta: { decodedState: null, stats: {} },
-    lastAffinity: { type: 7, entries: [{ netPlayerId: 2, value: 255 }], complete: true, trailingBytes: 0, bytes: 0, updatedAt: 0 } }
+    lastAffinity: { type: 7, entries: [{ netPlayerId: 2, value: 255 }], resolved: [{ uuid: 'b', sessionId: '9', value: 255 }], complete: true, trailingBytes: 0, bytes: 0, updatedAt: 0 } }
   const movingPeer = { id: 2, uuid: { toString: () => 'b' }, session: { id: 9, isActive: () => false },
     lvSeq: 1, levelId: 10, lastSeenAt: 0, playerDelta: { decodedState: null, stats: {} } }
   const frames = []
-  const telemetry = new QwdTelemetry({ players: { list: () => [source, movingPeer], listActive: () => [source] },
+  const telemetry = new QwdTelemetry({ players: { list: () => [source, movingPeer], listActive: () => [source], getByUuid: id => id === 'b' ? movingPeer : source },
     now: () => 0, publishTelemetry: (players, seq, framing) => frames.push({ players, seq, framing }) })
   telemetry.publish()
   assert.deepEqual(frames[0].players.map(player => player.playerId), ['a'])

@@ -35,16 +35,6 @@ export class QwdTelemetry {
     if (this.levels) {
       for (const player of active) authorities.set(player.levelId, this.levels.getAuthority(player.levelId))
     }
-    // Live-resolution fallback map: physical occupancy (incl. MOVING peers) when
-    // the store can list them, otherwise degrade to the active roster only.
-    let livePeers = null
-    const livePeerId = netPlayerId => {
-      if (!livePeers) {
-        const physical = typeof this.players.list === 'function' ? this.players.list() : active
-        livePeers = new Map(physical.map(player => [player.id, player.uuid.toString()]))
-      }
-      return livePeers.get(netPlayerId)
-    }
     const players = active.map(player => {
       const fields = player.playerDelta.decodedState?.fields
       const playerId = player.uuid.toString()
@@ -58,7 +48,7 @@ export class QwdTelemetry {
         velocity: fields?.move?.velocity ? Math.hypot(...fields.move.velocity) : undefined,
         stateAt: player.playerDelta.stats.lastReadAt ?? player.lastSeenAt,
         lastMoveAt: player.lastSeenAt,
-        affinity: Object.fromEntries(affinityEdges(player, this.players, livePeerId)),
+        affinity: Object.fromEntries(affinityEdges(player, this.players)),
         // QWD host means the actual game level authority. A temporary mixed
         // room may therefore have one host per populated level.
         isHost: this.levels ? authorities.get(player.levelId) === player : false
@@ -102,20 +92,13 @@ export class QwdTelemetry {
   }
 }
 
-// Publish frozen receive-time bonds when present; only legacy state without a
-// resolved list still resolves netPlayerIds live through the physical roster.
-function affinityEdges (player, players, livePeerId) {
-  const resolved = player.lastAffinity?.resolved
-  if (Array.isArray(resolved)) {
-    return resolved.flatMap(entry => {
-      const peer = entry?.uuid ? players.getByUuid?.(entry.uuid) : undefined
-      return peer && String(peer.session?.id) === String(entry.sessionId)
-        ? [[entry.uuid, Math.max(0, Math.min(1, Number(entry.value) / 255))]] : []
-    })
-  }
-  return (player.lastAffinity?.entries ?? []).flatMap(entry => {
-    const peerId = livePeerId(entry.netPlayerId)
-    return peerId ? [[peerId, Math.max(0, Math.min(1, Number(entry.value) / 255))]] : []
+// Only receive-time UUID + session observations are authoritative. Resolving
+// raw native ids later would turn id reuse into an unrelated hard bond.
+function affinityEdges (player, players) {
+  return (player.lastAffinity?.resolved ?? []).flatMap(entry => {
+    const peer = entry?.uuid ? players.getByUuid?.(entry.uuid) : undefined
+    return peer && String(peer.session?.id) === String(entry.sessionId)
+      ? [[entry.uuid, Math.max(0, Math.min(1, Number(entry.value) / 255))]] : []
   })
 }
 
