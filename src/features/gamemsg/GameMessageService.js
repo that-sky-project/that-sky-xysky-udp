@@ -45,8 +45,14 @@ export class GameMessageService {
         this.delivery.relay(source, session, { ...payload, sourcePlayer: source.id });
         return;
       case GameMsgType.Affinity:
+        // Resolve native netPlayerIds to uuids at receive time: the wire ids are
+        // recycled, so deferring resolution to publish would misattribute bonds.
         source.lastAffinity = { type: payload.type, entries: payload.entries ?? [], complete: payload.complete ?? false,
-          trailingBytes: payload.trailingBytes ?? 0, bytes: payload.payloadBytes?.length ?? 0, updatedAt: Date.now() };
+          trailingBytes: payload.trailingBytes ?? 0, bytes: payload.payloadBytes?.length ?? 0, updatedAt: Date.now(),
+          resolved: (payload.entries ?? []).map(entry => {
+            const peer = this.players.getById(entry.netPlayerId);
+            return peer ? { uuid: peer.uuid.toString(), sessionId: String(peer.session.id), value: entry.value } : null;
+          }).filter(Boolean) };
         return;
       case GameMsgType.Metrics:
       case GameMsgType.LevelStateSideChannel:

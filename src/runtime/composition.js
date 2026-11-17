@@ -45,7 +45,7 @@ export function createRoomApplication ({ config, logger, metrics, onFatalError }
   const publish = (event, data) => qwd.publish(event, data)
   const reservations = new RoomReservations({ players, identity, publish })
   const migrationRosters = new MigrationRosters({ players, reservations, logger })
-  const telemetry = new QwdTelemetry({ players, publishTelemetry: (...args) => qwd.publishTelemetry(...args) })
+  const telemetry = new QwdTelemetry({ players, levels, publishTelemetry: (...args) => qwd.publishTelemetry(...args) })
   const moveService = new MoveService({
     players, rooms, broadcaster, transport, levelService, logger,
     moveTimeoutMs: room.moveTimeoutMs,

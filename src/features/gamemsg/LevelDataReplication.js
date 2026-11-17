@@ -139,6 +139,7 @@ export class LevelDataReplication {
   }
 
   sendElect(target, authority, initialData) {
+    if (!authority || target.levelId !== authority.levelId) return false;
     const bytes = this.createElectPayload(authority, initialData);
     if (bytes.length > SNAPSHOT_MAX_DATA_BYTES) {
       this.warn({ targetPlayerId: target.id, levelId: authority?.levelId, dataBytes: bytes.length }, 'skipped oversized elect payload');

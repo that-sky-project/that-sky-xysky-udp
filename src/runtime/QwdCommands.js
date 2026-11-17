@@ -7,6 +7,31 @@ const validLease = data => data?.ttlMs === undefined || (Number.isInteger(data.t
 const validToken = data => data?.reservationToken === undefined || (typeof data.reservationToken === 'string' && data.reservationToken.length > 0 && data.reservationToken.length <= 256)
 const roomMatches = (data, context) => data?.roomId === undefined || String(data.roomId) === String(context.identity.id)
 const facts = context => context.reservations.facts(context.telemetry.version)
+// Bonds are frozen as uuids at receive time (value/255 >= 0.9) and are never
+// waived by MOVING/churn states: a move must carry every bonded peer that is
+// still physically connected in this room, or it is rejected before MoveGame.
+const BONDED_AFFINITY = 0.9
+const liveBondEntries = (player, players) => (player.lastAffinity?.resolved ?? []).filter(entry => {
+  if (!entry?.uuid || Number(entry.value) / 255 < BONDED_AFFINITY) return false
+  const peer = players.getByUuid(entry.uuid)
+  return peer !== undefined && String(peer.session.id) === String(entry.sessionId)
+})
+const bondedPeerConflict = (group, players) => {
+  const moving = new Set(group.map(player => player.uuid.toString()))
+  const physical = players.list()
+  for (const player of physical) {
+    const playerId = player.uuid.toString()
+    for (const entry of liveBondEntries(player, players)) {
+      // Either direction establishes the same hard component. If exactly one
+      // endpoint is selected, the source would split a live bond.
+      if (moving.has(playerId) === moving.has(entry.uuid)) continue
+      return moving.has(playerId)
+        ? { playerId, bondedPeerId: entry.uuid }
+        : { playerId: entry.uuid, bondedPeerId: playerId }
+    }
+  }
+  return undefined
+}
 const ack = (context, reservationId, extra = {}) => {
   const reservation = context.reservations.get(reservationId)
   return ok({ accepted: true, reservationId, reservationToken: reservation?.reservationToken,
@@ -117,6 +142,8 @@ const moveCommit = {
       }
       group.push(player)
     }
+    const bonded = bondedPeerConflict(group, context.players)
+    if (bonded) return fail(ErrorCode.CONFLICT, 'bonded peer not included in move', bonded)
     const toRoomUuid = TgcUuid.isText(data.toRoomUuid) ? data.toRoomUuid : destinationUuid(data.toRoomId)
     if (!toRoomUuid) return fail(ErrorCode.BAD_REQUEST, 'invalid destination room uuid', { toRoomId: data.toRoomId })
     const target = { id: data.toRoomId, uuid: toRoomUuid,

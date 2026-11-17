@@ -7,11 +7,14 @@ import { ConnectionState } from '../src/connection/states.js'
 import { JoinService } from '../src/features/join/JoinService.js'
 import { MoveService } from '../src/features/move/MoveService.js'
 import { LevelService } from '../src/features/level/LevelService.js'
+import { GameMessageService } from '../src/features/gamemsg/GameMessageService.js'
 import { RoomReservations } from '../src/qwd/RoomReservations.js'
 import { MigrationRosters } from '../src/qwd/MigrationRosters.js'
+import { QwdTelemetry } from '../src/qwd/QwdTelemetry.js'
 import { createPlayerLifecycle } from '../src/runtime/playerLifecycle.js'
 import { PeerEventHandler } from '../src/runtime/PeerEventHandler.js'
 import { dispatchQwdCommand } from '../src/runtime/QwdCommands.js'
+import { GameMsgType } from '../src/protocol/packets/shared/GameMsgPacket.js'
 import { PacketIds } from '../src/protocol/PacketIds.js'
 
 const logger = { info () {}, warn () {}, debug () {}, error () {} }
@@ -47,6 +50,21 @@ function fixture () {
   return { players, sessions, levels, sent, left, disconnected, broadcaster, transport, events, reservations,
     migration, levelService, moves, joins, lifecycle, target, join, identity }
 }
+
+const messages = f => new GameMessageService({ players: f.players, levels: f.levels, broadcaster: f.broadcaster, logger })
+const affinityMsg = (entries, levelChangeCount = 1) => ({ type: GameMsgType.Affinity, levelChangeCount,
+  entries, complete: true, trailingBytes: 0, payloadBytes: Buffer.alloc(0) })
+const telemetryProbe = f => {
+  let now = 1000
+  const frames = []
+  const telemetry = new QwdTelemetry({ players: f.players, levels: f.levels, now: () => now,
+    publishTelemetry: (players, seq, framing) => { frames.push({ players, seq, framing }); return true } })
+  return { frames, advance: ms => { now += ms }, publish: () => { now += 1000; telemetry.publish() },
+    full: () => telemetry.forceFull() }
+}
+const commitContext = f => ({ ...f, moveService: f.moves, telemetry: { version: 3 }, qwd: { publish () {} } })
+const commit = (f, data) => dispatchQwdCommand({ cmd: 'move.commit', data: { moveId: 'tx', toRoomId: 'target',
+  toRoomUuid: f.target.uuid, udpHost: '127.0.0.1', udpPort: 7777, ...data } }, commitContext(f))
 
 test('ordinary joins cannot steal prepared slots; reserved arrivals convert outstanding capacity once', () => {
   const f = fixture(); f.join('host'); f.reservations.create('move', ['a', 'b', 'c', 'd', 'e', 'f', 'g'])
@@ -210,4 +228,177 @@ test('full-room join business rejection does not increment bad packets or warnin
   for (let i = 0; i < 100; i++) handler.onMessage(90, Buffer.alloc(6))
   assert.equal(session.badPackets, 0); assert.equal(session.closed, true)
   assert.equal(f.sessions.get(90), undefined); assert.ok(warnings <= 1)
+})
+
+test('affinity bonds freeze at receive: recycled native ids cannot reattribute telemetry edges', () => {
+  const f = fixture(); const a = f.join('a'); const b = f.join('b')
+  messages(f).handle(a.session, affinityMsg([{ netPlayerId: b.id, value: 255 }]))
+  assert.equal(a.lastAffinity.type, GameMsgType.Affinity); assert.equal(a.lastAffinity.complete, true)
+  assert.deepEqual(a.lastAffinity.entries, [{ netPlayerId: b.id, value: 255 }])
+  assert.deepEqual(a.lastAffinity.resolved, [{ uuid: 'b', sessionId: String(b.session.id), value: 255 }])
+  f.lifecycle.finalizeSession(b.session, 'left', { disconnect: 'now' })
+  const replacement = f.sessions.add(909); replacement.transition(ConnectionState.PENDING)
+  const recycled = f.players.add({ session: replacement, uuid: uuid('c'), levelId: 10, levelChangeCount: 1, id: b.id })
+  replacement.transition(ConnectionState.ACTIVE)
+  assert.equal(recycled.id, b.id, 'native id 2 now belongs to a different uuid')
+  const t = telemetryProbe(f); t.full()
+  const entry = t.frames.at(-1).players.find(player => player.playerId === 'a')
+  assert.deepEqual(entry.affinity, {}, 'the frozen edge is bound to the departed session, not the recycled native id')
+})
+
+test('a bonded peer moving out keeps the frozen edge without entering the telemetry roster', () => {
+  const f = fixture(); const a = f.join('a'); const b = f.join('b')
+  messages(f).handle(a.session, affinityMsg([{ netPlayerId: b.id, value: 255 }]))
+  b.session.transition(ConnectionState.MOVING)
+  const t = telemetryProbe(f); t.full()
+  const entries = t.frames.at(-1).players
+  assert.deepEqual(entries.find(player => player.playerId === 'a').affinity, { b: 1 })
+  assert.equal(entries.some(player => player.playerId === 'b'), false)
+})
+
+test('move.commit refuses to split a bonded pair before any MoveGame is sent', () => {
+  const f = fixture(); const a = f.join('a'); const b = f.join('b')
+  messages(f).handle(a.session, affinityMsg([{ netPlayerId: b.id, value: 255 }]))
+  const before = f.sent.length
+  const result = commit(f, { playerIds: ['a'] })
+  assert.equal(result.code, 4009)
+  assert.equal(result.data.message, 'bonded peer not included in move')
+  assert.equal(result.data.playerId, 'a'); assert.equal(result.data.bondedPeerId, 'b')
+  assert.equal(f.sent.length, before)
+  assert.equal(a.session.state, ConnectionState.ACTIVE)
+  assert.equal(f.moves.listPending().length, 0)
+})
+
+test('a bond to a MOVING peer is never waived by the churn state', () => {
+  const f = fixture(); const a = f.join('a'); const b = f.join('b')
+  messages(f).handle(a.session, affinityMsg([{ netPlayerId: b.id, value: 255 }]))
+  b.session.transition(ConnectionState.MOVING)
+  const before = f.sent.length
+  assert.equal(commit(f, { playerIds: ['a'] }).code, 4009)
+  assert.equal(f.sent.length, before); assert.equal(f.moves.listPending().length, 0)
+})
+
+test('move.commit carries the complete bonded pair atomically', () => {
+  const f = fixture(); const a = f.join('a'); const b = f.join('b')
+  messages(f).handle(a.session, affinityMsg([{ netPlayerId: b.id, value: 255 }]))
+  messages(f).handle(b.session, affinityMsg([{ netPlayerId: a.id, value: 255 }]))
+  const before = f.sent.length
+  const result = commit(f, { playerIds: ['a', 'b'] })
+  assert.equal(result.code, 0); assert.equal(result.data.accepted, true)
+  assert.deepEqual(result.data.movedPlayerIds, ['a', 'b'])
+  assert.equal(f.sent.length, before + 2)
+  assert.equal(a.session.state, ConnectionState.MOVING); assert.equal(b.session.state, ConnectionState.MOVING)
+})
+
+test('a bond to a peer that already left the room no longer blocks a solo move', () => {
+  const f = fixture(); const a = f.join('a'); const b = f.join('b')
+  messages(f).handle(a.session, affinityMsg([{ netPlayerId: b.id, value: 255 }]))
+  f.lifecycle.finalizeSession(b.session, 'left', { disconnect: 'now' })
+  const result = commit(f, { playerIds: ['a'] })
+  assert.equal(result.code, 0); assert.deepEqual(result.data.movedPlayerIds, ['a'])
+  assert.equal(a.session.state, ConnectionState.MOVING)
+})
+
+test('affinity below the bond threshold never blocks a solo move', () => {
+  const f = fixture(); const a = f.join('a'); const b = f.join('b')
+  messages(f).handle(a.session, affinityMsg([{ netPlayerId: b.id, value: 229 }]))
+  assert.equal(commit(f, { playerIds: ['a'] }).code, 0)
+})
+
+test('player.redirect enforces the same bond completeness before redirecting', () => {
+  const f = fixture(); const a = f.join('a'); const b = f.join('b')
+  messages(f).handle(a.session, affinityMsg([{ netPlayerId: b.id, value: 230 }]))
+  const before = f.sent.length
+  const result = dispatchQwdCommand({ cmd: 'player.redirect', data: { moveId: 'tx', toRoomId: 'target',
+    toRoomUuid: f.target.uuid, udpHost: '127.0.0.1', udpPort: 7777, playerId: 'a' } }, commitContext(f))
+  assert.equal(result.code, 4009)
+  assert.equal(result.data.playerId, 'a'); assert.equal(result.data.bondedPeerId, 'b')
+  assert.equal(f.sent.length, before)
+  assert.equal(a.session.state, ConnectionState.ACTIVE)
+  assert.equal(f.moves.listPending().length, 0)
+})
+
+test('reverse-only bond from an unselected peer also blocks move.commit and player.redirect', () => {
+  for (const cmd of ['move.commit', 'player.redirect']) {
+    const f = fixture(); const a = f.join('a'); const b = f.join('b')
+    messages(f).handle(b.session, affinityMsg([{ netPlayerId: a.id, value: 255 }]))
+    const before = f.sent.length
+    const data = { moveId: 'tx', toRoomId: 'target', toRoomUuid: f.target.uuid,
+      udpHost: '127.0.0.1', udpPort: 7777, ...(cmd === 'move.commit' ? { playerIds: ['a'] } : { playerId: 'a' }) }
+    const result = dispatchQwdCommand({ cmd, data }, commitContext(f))
+    assert.equal(result.code, 4009, cmd)
+    assert.deepEqual([result.data.playerId, result.data.bondedPeerId], ['a', 'b'])
+    assert.equal(f.sent.length, before)
+  }
+})
+
+test('same uuid replacement session does not inherit a frozen hard bond', () => {
+  const f = fixture(); const a = f.join('a'); const b = f.join('b')
+  messages(f).handle(a.session, affinityMsg([{ netPlayerId: b.id, value: 255 }]))
+  f.lifecycle.finalizeSession(b.session, 'left', { disconnect: 'now' })
+  const replacement = f.join('b')
+  assert.notEqual(String(replacement.session.id), a.lastAffinity.resolved[0].sessionId)
+  assert.equal(commit(f, { playerIds: ['a'] }).code, 0)
+})
+
+test('failed telemetry send preserves the committed baseline and retries the same full sequence', () => {
+  const f = fixture(); f.join('a')
+  let now = 1000; let attempts = 0; const frames = []
+  const telemetry = new QwdTelemetry({ players: f.players, levels: f.levels, now: () => now,
+    publishTelemetry: (players, seq, framing) => { attempts++; frames.push({ players, seq, framing }); return attempts > 1 } })
+  assert.equal(telemetry.publish(), false)
+  assert.equal(telemetry.version, 0)
+  now += 1
+  assert.equal(telemetry.publish(), true)
+  assert.deepEqual(frames.map(frame => [frame.seq, frame.framing]), [[1, undefined], [1, undefined]])
+  assert.equal(telemetry.version, 1)
+})
+
+test('telemetry reports the actual level authority and hands it over after revocation', () => {
+  const f = fixture()
+  const first = f.join('first'); const second = f.join('second'); const third = f.join('third')
+  f.levels.setAuthority(10, first)
+  const t = telemetryProbe(f); t.full()
+  let entries = t.frames.at(-1).players
+  assert.ok(entries.every(player => typeof player.isHost === 'boolean'))
+  assert.deepEqual(entries.map(player => [player.playerId, player.isHost]),
+    [['first', true], ['second', false], ['third', false]])
+  f.levels.setAuthority(10, second, { reason: 'test handover' })
+  t.publish()
+  assert.equal(t.frames.at(-1).framing?.kind, 'delta')
+  assert.equal(t.frames.at(-1).players.find(player => player.playerId === 'second').isHost, true)
+  assert.equal(t.frames.at(-1).players.find(player => player.playerId === 'first').isHost, false)
+  f.lifecycle.finalizeSession(first.session, 'old-host-left', { disconnect: 'now' })
+  t.full()
+  entries = t.frames.at(-1).players
+  assert.deepEqual(entries.map(player => [player.playerId, player.isHost]),
+    [['second', true], ['third', false]])
+})
+
+test('telemetry live affinity fallback degrades to listActive on stores without list()', () => {
+  const peer = { id: 2, uuid: { toString: () => 'b' }, session: { id: 9, isActive: () => true },
+    lvSeq: 1, levelId: 10, lastSeenAt: 0, playerDelta: { decodedState: null, stats: {} } }
+  const source = { id: 1, uuid: { toString: () => 'a' }, session: { id: 8, isActive: () => true },
+    lvSeq: 1, levelId: 10, lastSeenAt: 0, playerDelta: { decodedState: null, stats: {} },
+    lastAffinity: { type: 7, entries: [{ netPlayerId: 2, value: 128 }], complete: true, trailingBytes: 0, bytes: 0, updatedAt: 0 } }
+  const frames = []
+  const telemetry = new QwdTelemetry({ players: { listActive: () => [source, peer] }, now: () => 0,
+    publishTelemetry: (players, seq, framing) => frames.push({ players, seq, framing }) })
+  telemetry.publish()
+  assert.deepEqual(frames[0].players[0].affinity, { b: 128 / 255 })
+  assert.deepEqual(frames[0].players.map(player => player.isHost), [false, false])
+})
+
+test('telemetry live affinity fallback resolves through physical occupancy incl. MOVING peers', () => {
+  const source = { id: 1, uuid: { toString: () => 'a' }, session: { id: 8, isActive: () => true },
+    lvSeq: 1, levelId: 10, lastSeenAt: 0, playerDelta: { decodedState: null, stats: {} },
+    lastAffinity: { type: 7, entries: [{ netPlayerId: 2, value: 255 }], complete: true, trailingBytes: 0, bytes: 0, updatedAt: 0 } }
+  const movingPeer = { id: 2, uuid: { toString: () => 'b' }, session: { id: 9, isActive: () => false },
+    lvSeq: 1, levelId: 10, lastSeenAt: 0, playerDelta: { decodedState: null, stats: {} } }
+  const frames = []
+  const telemetry = new QwdTelemetry({ players: { list: () => [source, movingPeer], listActive: () => [source] },
+    now: () => 0, publishTelemetry: (players, seq, framing) => frames.push({ players, seq, framing }) })
+  telemetry.publish()
+  assert.deepEqual(frames[0].players.map(player => player.playerId), ['a'])
+  assert.deepEqual(frames[0].players[0].affinity, { b: 1 })
 })

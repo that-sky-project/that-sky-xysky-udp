@@ -32,8 +32,12 @@ export class LevelService {
     }
     player.changeLevel(payload.levelId, payload.netVersion, payload.levelChangeCount);
 
-    if (changedLevel && this.levels.getAuthority(oldLevelId) === player) {
-      this.levels.revokeAuthority(oldLevelId, { reason: 'authority_left_level' });
+    if (changedLevel) {
+      if (this.levels.getAuthority(oldLevelId) === player) {
+        this.levels.revokeAuthority(oldLevelId, { reason: 'authority_left_level' });
+      }
+      // Every departure checks emptiness, even if the authority was already
+      // absent or stale. Remaining players retain the cached level data.
       this.rebalanceAuthority(oldLevelId);
     }
 
