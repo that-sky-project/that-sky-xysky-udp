@@ -1,10 +1,22 @@
 /** Candidate selection only: callers retain ownership of elections and revoke ordering. */
 export function selectAuthorityCandidate(levels, levelId, players) {
   levels.pruneAuthorityCandidatePenalties?.(levelId, players);
-  let next = players.find(player => !levels.isAuthorityCandidatePenalized?.(levelId, player));
-  if (!next && players.length === 1) {
-    next = players[0];
-    levels.clearAuthorityPenalty?.(levelId, next);
+  const next = players.find(player => !levels.isAuthorityCandidatePenalized?.(levelId, player));
+  if (next) return next;
+  if (players.length === 0) return undefined;
+
+  const penalties = levels.authorityPenalties?.(levelId);
+  let oldest = players[0];
+  let oldestAt = Infinity;
+  if (penalties && typeof penalties.get === 'function') {
+    for (const player of players) {
+      const at = penalties.get(player);
+      if (at !== undefined && at < oldestAt) {
+        oldest = player;
+        oldestAt = at;
+      }
+    }
   }
-  return next;
+  levels.clearAuthorityPenalty?.(levelId, oldest);
+  return oldest;
 }

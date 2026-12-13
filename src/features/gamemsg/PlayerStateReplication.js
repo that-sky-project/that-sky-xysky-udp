@@ -1,6 +1,13 @@
+import { isDeepStrictEqual } from 'node:util';
 import { PacketIds } from '../../protocol/PacketIds.js';
 import { GameMsgType } from '../../protocol/packets/shared/GameMsgPacket.js';
-import { decodePlayerState, decodePlayerStateLite, encodePlayerState } from '../../protocol/types/PlayerState.js';
+import {
+  decodePlayerState,
+  decodePlayerStateLite,
+  encodePlayerState,
+  isPlayerStatePristine,
+  clonePlayerStateFields
+} from '../../protocol/types/PlayerState.js';
 import { PLAYER_STATE_MAX_BYTES, SNAPSHOT_MAX_DATA_BYTES } from '../../protocol/snapshot/constants.js';
 
 const DECODE_WARN_INTERVAL_MS = 30_000;
@@ -10,24 +17,44 @@ function partialPlayerState(raw) {
   const bytes = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
   const fields = { stateKind: bytes[0] & 7,
     position: [bytes.readFloatLE(1), bytes.readFloatLE(5), bytes.readFloatLE(9)] };
-  return { version: 'partial', partial: true, bits: 13 * 8, rawState: bytes, fields, _originalFields: fields };
+  return { version: 'partial', partial: true, bits: 13 * 8, rawState: bytes,
+    fields, _originalFields: clonePlayerStateFields(fields) };
 }
 
-/** Owns representation/diagnostics, while Player owns both existing snapshot channels. */
 export class PlayerStateReplication {
-  constructor({ delivery, broadcaster, logger, stateDecode = 'full' }) {
+  constructor({ delivery, broadcaster, logger, stateDecode = 'full', metrics }) {
     this.delivery = delivery;
     this.broadcaster = broadcaster;
     this.logger = logger;
+    this.metrics = metrics;
     this.stateDecode = stateDecode === 'basic' ? 'basic' : 'full';
     this.encodedStates = new WeakMap();
     this.decodeWarnAt = new WeakMap();
     this.decodeDumpSignatures = new Set();
+    this.stats = {
+      received: 0,
+      decodeFailures: 0,
+      widened: 0,
+      rawRelayed: 0,
+      reencoded: 0,
+      encodeFallbacks: 0,
+      rosterFiltered: 0
+    };
+  }
+
+  count(mode) {
+    this.stats[mode] += 1;
+    this.metrics?.playerStateRelay?.inc({ mode });
+  }
+
+  toApi() {
+    return { ...this.stats };
   }
 
   receive(source, payload) {
     const decoded = source.playerDelta.read(payload.snapshot, payload.payload);
     if (!decoded.ok) return;
+    this.count('received');
     if (decoded.data.length > PLAYER_STATE_MAX_BYTES) {
       this.warn({ playerId: source.id, stateBytes: decoded.data.length, max: PLAYER_STATE_MAX_BYTES }, 'ignored oversized PlayerState');
       source.playerDelta.rawState = null;
@@ -39,11 +66,13 @@ export class PlayerStateReplication {
       if (source.playerDelta.decodedState.complete) {
         source.lastStateLayout = source.playerDelta.decodedState.layout;
         if (source.playerDelta.decodedState.boundWidened?.length) {
+          this.count('widened');
           this.logger.debug?.({ playerId: source.id, widened: source.playerDelta.decodedState.boundWidened },
-            'player state decoded with within-width bound widening');
+            'player state decoded with within-width bound widening; raw bytes will be relayed');
         }
       }
     } catch (error) {
+      this.count('decodeFailures');
       source.playerDelta.decodedState = partialPlayerState(decoded.data);
       this.reportDecodeFailure(source, decoded, payload, error);
     }
@@ -93,20 +122,45 @@ export class PlayerStateReplication {
   }
 
   serializedState(player) {
-    let raw = player.playerDelta.rawState;
+    const raw = player.playerDelta.rawState;
     const decoded = player.playerDelta.decodedState;
-    if (decoded && !decoded.minimal && !decoded.partial) {
-      const cached = this.encodedStates.get(player);
-      if (cached?.decodedRef === decoded) return cached.encoded;
-      try {
-        raw = encodePlayerState(decoded);
-        this.encodedStates.set(player, { decodedRef: decoded, encoded: raw });
-      } catch (error) {
-        this.warn({ sourcePlayerId: player.id, levelId: player.levelId, error: error?.message },
-          'PlayerState field serialization failed; relaying raw state');
-      }
+    if (!decoded || decoded.minimal || decoded.partial) {
+      this.count('rawRelayed');
+      return raw;
     }
-    return raw;
+    if (decoded.boundWidened?.length) {
+      this.count('rawRelayed');
+      return raw;
+    }
+    if (isPlayerStatePristine(decoded)) {
+      this.count('rawRelayed');
+      const cached = this.encodedStates.get(player);
+      if (cached?.decodedRef === decoded && cached.raw) return cached.encoded;
+      this.encodedStates.set(player, { decodedRef: decoded, encoded: raw, raw: true });
+      return raw;
+    }
+    const cached = this.encodedStates.get(player);
+    if (cached?.decodedRef === decoded && !cached.raw &&
+        cached.fields && isDeepStrictEqual(decoded.fields, cached.fields)) {
+      this.count('reencoded');
+      return cached.encoded;
+    }
+    try {
+      const encoded = encodePlayerState(decoded);
+      this.encodedStates.set(player, {
+        decodedRef: decoded,
+        encoded,
+        raw: false,
+        fields: clonePlayerStateFields(decoded.fields)
+      });
+      this.count('reencoded');
+      return encoded;
+    } catch (error) {
+      this.count('encodeFallbacks');
+      this.warn({ sourcePlayerId: player.id, levelId: player.levelId, error: error?.message },
+        'PlayerState field serialization failed; relaying raw state');
+      return raw;
+    }
   }
 
   sync() {
@@ -137,6 +191,14 @@ export class PlayerStateReplication {
     }
     // PlayerState is room-wide; RPC/level data use different recipient policies.
     for (const target of players) {
+      const rosterIds = target.session?.rosterIds;
+      if (!(rosterIds instanceof Set)) {
+        this.logger?.warn?.(
+          { playerId: target.id, sessionId: target.session?.id },
+          'skipped PlayerState relay: session has no roster ledger'
+        );
+        continue;
+      }
       let batch = [], batchBytes = 0;
       const flush = () => {
         if (!batch.length) return;
@@ -146,6 +208,10 @@ export class PlayerStateReplication {
       };
       for (const { player, bytes } of entries) {
         if (player === target) continue;
+        if (!rosterIds.has(player.id)) {
+          this.count('rosterFiltered');
+          continue;
+        }
         if (batchBytes + bytes.length > SNAPSHOT_MAX_DATA_BYTES) flush();
         batch.push(bytes); batchBytes += bytes.length;
       }

@@ -17,6 +17,7 @@ export class ConnectionSession {
     this.closed = false;
     this.badPackets = 0;
     this.connMagic = null;
+    this.rosterIds = new Set();
   }
 
   markPacket(now = Date.now()) {
@@ -75,7 +76,8 @@ export class ConnectionSession {
       connectedAt: this.connectedAt,
       lastPacketAt: this.lastPacketAt,
       playerId: this.player?.id,
-      badPackets: this.badPackets
+      badPackets: this.badPackets,
+      rosterIds: Array.from(this.rosterIds)
     };
   }
 }

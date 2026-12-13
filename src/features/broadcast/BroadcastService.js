@@ -17,30 +17,41 @@ export class BroadcastService {
     return this.transport.send(session.peerId, buffer, options);
   }
 
-  broadcast(packet, { exceptSession, playerOnly = true, channel = 0, reliable = true } = {}) {
-    this._iterateSessions({ exceptSession, playerOnly }, session => {
-      this.send(session, packet, { channel, reliable });
+  broadcast(packet, { exceptSession, playerOnly = true, includeMoving = false, channel = 0, reliable = true, onDeliver } = {}) {
+    this._iterateSessions({ exceptSession, playerOnly, includeMoving }, session => {
+      const result = this.send(session, packet, { channel, reliable });
+      if (typeof result === 'number' && result < 0) return;
+      onDeliver?.(session);
     });
   }
 
-  broadcastEncoded(buffer, { exceptSession, playerOnly = true, channel = 0, reliable = true } = {}) {
+  broadcastEncoded(buffer, { exceptSession, playerOnly = true, includeMoving = false, channel = 0, reliable = true, onDeliver } = {}) {
     this.metrics?.packetBytes?.inc({ direction: 'server' }, buffer.length);
-    this._iterateSessions({ exceptSession, playerOnly }, session => {
-      this.transport.send(session.peerId, buffer, { channel, reliable });
+    this._iterateSessions({ exceptSession, playerOnly, includeMoving }, session => {
+      const result = this.transport.send(session.peerId, buffer, { channel, reliable });
+      if (typeof result === 'number' && result < 0) return;
+      onDeliver?.(session);
     });
   }
 
-  _iterateSessions({ exceptSession, playerOnly = true }, fn) {
+  _iterateSessions({ exceptSession, playerOnly = true, includeMoving = false }, fn) {
     for (const session of this.sessions.list()) {
       if (session.closed || session === exceptSession) {
         continue;
       }
-      if (playerOnly && !isActiveSession(session)) {
-        continue;
+      if (playerOnly) {
+        const eligible = includeMoving ? isPlayerSession(session) : isActiveSession(session);
+        if (!eligible) continue;
       }
       fn(session);
     }
   }
+}
+
+function isPlayerSession(session) {
+  return typeof session.isPlayerSession === 'function'
+    ? session.isPlayerSession()
+    : isActiveSession(session);
 }
 
 function isActiveSession(session) {

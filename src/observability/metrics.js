@@ -57,6 +57,27 @@ export function createMetrics() {
     buckets: [0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1]
   });
 
+  const playerStateRelay = new client.Counter({
+    registers: [registry],
+    name: 'xysky_player_state_relay_total',
+    help: 'PlayerState relay decisions, labelled by representation',
+    labelNames: ['mode']
+  });
+
+  const rosterBroadcasts = new client.Counter({
+    registers: [registry],
+    name: 'xysky_roster_broadcasts_total',
+    help: 'Full roster broadcasts, including MOVING sessions',
+    labelNames: ['mode']
+  });
+
+  const levelDataRecovery = new client.Counter({
+    registers: [registry],
+    name: 'xysky_level_data_recovery_total',
+    help: 'Revoke-time level snapshot recovery outcomes',
+    labelNames: ['mode']
+  });
+
   return {
     registry,
     onlinePlayers,
@@ -65,6 +86,9 @@ export function createMetrics() {
     disconnects,
     packetErrors,
     packetBytes,
-    packetDuration
+    packetDuration,
+    playerStateRelay,
+    rosterBroadcasts,
+    levelDataRecovery
   };
 }

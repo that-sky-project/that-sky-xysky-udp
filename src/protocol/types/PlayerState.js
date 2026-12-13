@@ -22,6 +22,28 @@ const DEFAULT_LAYOUT = LAYOUTS[0]
 function resolveLayout (id) {
   return LAYOUTS.find(entry => entry.id === id) ?? DEFAULT_LAYOUT
 }
+export function clonePlayerStateFields (fields) {
+  if (Buffer.isBuffer(fields)) return Buffer.from(fields)
+  if (Array.isArray(fields)) return fields.map(clonePlayerStateFields)
+  if (fields instanceof Uint8Array) return Uint8Array.from(fields)
+  if (fields && typeof fields === 'object') {
+    if (fields instanceof Date) return new Date(fields.getTime())
+    const out = {}
+    for (const key of Object.keys(fields)) {
+      out[key] = clonePlayerStateFields(fields[key])
+    }
+    return out
+  }
+  return fields
+}
+
+export function isPlayerStatePristine (decoded) {
+  return Boolean(
+    decoded?.rawState &&
+    decoded._originalFields &&
+    isDeepStrictEqual(decoded.fields, decoded._originalFields)
+  )
+}
 
 export function decodePlayerState (
   buffer,
@@ -84,7 +106,7 @@ export function decodePlayerState (
           parsed: true,
           bits: io.bits,
           ...(widened.length ? { boundWidened: widened } : {}),
-          _originalFields: structuredClone(fields)
+          _originalFields: clonePlayerStateFields(fields)
         }
       } catch (error) {
         error.consumedBits = io.bits
@@ -198,9 +220,7 @@ export function encodePlayerState (
   }
   if (
     preserveRaw &&
-    state.rawState &&
-    state._originalFields &&
-    isDeepStrictEqual(state.fields, state._originalFields)
+    isPlayerStatePristine(state)
   )
     return Buffer.from(state.rawState)
   const writer = new BinaryWriter(PLAYER_STATE_MAX_BYTES)

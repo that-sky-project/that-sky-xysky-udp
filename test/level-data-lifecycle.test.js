@@ -47,20 +47,46 @@ test('changing level preserves its data while another player remains and clears 
   assert.equal(f.levels.loadLevelData(10), undefined)
 })
 
-test('disconnect and an all-MOVING source level clear its level data through the same cleanup path', () => {
+test('an all-MOVING source level retains level data until the move resolves or expires', () => {
   const f = fixture(), a = f.add('a', 10), b = f.add('b', 10)
   f.levels.setAuthority(10, a); f.save(10, [7])
   f.players.removeBySession(b.session); f.service.releaseAuthority(b)
   assert.deepEqual(f.levels.loadLevelData(10).payload, Buffer.from([7]))
+
+  // The last ACTIVE owner is now MOVING: a failed move must be able to return
+  // to this cached state, so it is not deleted immediately.
   a.session.isActive = () => false
+  a.session.state = 'MOVING'
   f.service.releaseAuthority(a, 'players_moving')
+  assert.deepEqual(f.levels.loadLevelData(10).payload, Buffer.from([7]))
+
+  // Once the mover is gone and the retention window passes, cleanup occurs.
+  a.session.state = 'CLOSED'
+  a.session.closed = true
+  assert.equal(f.service.expirePendingLevelResets(Date.now() + 60_000), 1)
   assert.equal(f.levels.loadLevelData(10), undefined)
+})
+
+test('a move failure returning the player to ACTIVE cancels the pending reset', () => {
+  const f = fixture(), a = f.add('a', 10)
+  f.levels.setAuthority(10, a); f.save(10, [8])
+  a.session.isActive = () => false
+  a.session.state = 'MOVING'
+  f.service.releaseAuthority(a, 'players_moving')
+  assert.deepEqual(f.levels.loadLevelData(10).payload, Buffer.from([8]))
+
+  a.session.state = 'ACTIVE'
+  a.session.isActive = () => true
+  f.service.rebalanceAuthority(10)
+  assert.deepEqual(f.levels.loadLevelData(10).payload, Buffer.from([8]), 'cached data survives the failed move')
+  assert.equal(f.service.pendingLevelResets.has(10), false)
 })
 
 test('LevelData uses only the recipient current level cache, and Elect cannot cross levels', () => {
   const f = fixture(), a = f.add('a', 10), b = f.add('b', 10), c = f.add('c', 20), d = f.add('d', 20)
   f.levels.setAuthority(10, a); f.levels.setAuthority(20, c)
   f.save(10, [10]); f.save(20, [20])
+  b.levelReady = true; d.levelReady = true
   f.messages.syncLevelData()
   assert.equal(f.sent.length, 2)
   for (const entry of f.sent) {

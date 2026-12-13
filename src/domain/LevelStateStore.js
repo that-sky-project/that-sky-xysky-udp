@@ -91,13 +91,15 @@ export class LevelStateStore {
     return this.getAuthority(levelId) === player;
   }
 
-  penalizeAuthorityCandidate(levelId, player) {
+  penalizeAuthorityCandidate(levelId, player, now = Date.now()) {
     let penalized = this.penalizedAuthorityCandidates.get(levelId);
     if (!penalized) {
-      penalized = new Set();
+      penalized = new Map();
       this.penalizedAuthorityCandidates.set(levelId, penalized);
     }
-    penalized.add(player);
+    // The timestamp lets the election path release the oldest penalty instead
+    // of leaving a level with no authority when every candidate is penalized.
+    penalized.set(player, now);
   }
 
   clearAuthorityPenalty(levelId, player) {
@@ -111,11 +113,15 @@ export class LevelStateStore {
     return this.penalizedAuthorityCandidates.get(levelId)?.has(player) ?? false;
   }
 
+  authorityPenalties(levelId) {
+    return this.penalizedAuthorityCandidates.get(levelId);
+  }
+
   pruneAuthorityCandidatePenalties(levelId, activePlayers) {
     const penalized = this.penalizedAuthorityCandidates.get(levelId);
     if (!penalized) return;
     const active = new Set(activePlayers);
-    for (const player of penalized) {
+    for (const player of penalized.keys()) {
       if (!active.has(player)) penalized.delete(player);
     }
     if (penalized.size === 0) this.penalizedAuthorityCandidates.delete(levelId);
@@ -186,7 +192,7 @@ export class LevelStateStore {
         levelId,
         authorityPlayerId: this.authorities.get(levelId)?.id,
         authorityVersion: this.getAuthorityVersion(levelId),
-        penalizedAuthorityPlayerIds: Array.from(this.penalizedAuthorityCandidates.get(levelId) ?? [], player => player.id),
+        penalizedAuthorityPlayerIds: Array.from(this.penalizedAuthorityCandidates.get(levelId)?.keys() ?? [], player => player.id),
         hasLevelData: Boolean(state),
         levelDataBytes: state?.payload?.length ?? 0,
         levelHash: state?.levelHash ?? 0,

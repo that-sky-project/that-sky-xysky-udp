@@ -25,7 +25,14 @@ export function createPlayerLifecycle ({ identity, publish, sessions, players, l
       attempt(() => moveService?.forgetPlayerMoves(player, reason))
       if (releaseAuthority) attempt(() => levelService?.releaseAuthority(player, reason))
       attempt(() => notifyLeft(player))
-      attempt(() => broadcaster.broadcast({ id: PacketIds.PlayerLeft, payload: { playerId: player.id, reason: 0 } }, { playerOnly: true }))
+      attempt(() => broadcaster.broadcast(
+        { id: PacketIds.PlayerLeft, payload: { playerId: player.id, reason: 0 } },
+        {
+          playerOnly: true,
+          includeMoving: true,
+          onDeliver: session => session.rosterIds?.delete?.(player.id)
+        }
+      ))
     }
     metrics?.connectedPeers?.set(sessions.size)
     metrics?.onlinePlayers?.set(players?.size ?? 0)

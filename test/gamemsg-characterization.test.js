@@ -18,9 +18,14 @@ function fixture () {
   const broadcaster = { send (session, packet) { sent.push({ session, packet }); return 0 } }
   const service = new GameMessageService({ players, levels, broadcaster, logger })
   function add (id, levelId, lvSeq = 1) {
-    const session = { id: `session-${id}`, isActive: () => true }
+    const session = { id: `session-${id}`, isActive: () => true, rosterIds: new Set() }
     const player = players.add({ session, uuid: { toString: () => `uuid-${id}` }, levelId, levelChangeCount: lvSeq })
     session.player = player
+    const ids = players.list().map(current => current.id)
+    for (const current of players.list()) {
+      current.session.rosterIds.clear()
+      for (const peerId of ids) current.session.rosterIds.add(peerId)
+    }
     return player
   }
   return { players, levels, sent, broadcaster, service, add }

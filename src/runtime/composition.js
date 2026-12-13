@@ -38,7 +38,10 @@ export function createRoomApplication ({ config, logger, metrics, onFatalError }
   const rooms = new RoomDirectory()
   const transport = new EnetServer({ ...room, logger })
   const broadcaster = new BroadcastService({ codec, transport, sessions, metrics, packetDebug })
-  const levelService = new LevelService({ players, levels, broadcaster, logger })
+  const levelService = new LevelService({
+    players, levels, broadcaster, logger,
+    pendingResetTtlMs: room.moveTimeoutMs + 10_000
+  })
 
   // QWD callbacks are deferred until start; all domain services are complete then.
   let qwd
@@ -49,6 +52,7 @@ export function createRoomApplication ({ config, logger, metrics, onFatalError }
   const moveService = new MoveService({
     players, rooms, broadcaster, transport, levelService, logger,
     moveTimeoutMs: room.moveTimeoutMs,
+    onSessionActive: session => joinService.resyncRoster(session),
     onMoveResult: (move, accepted) => {
       if (!move.transactionId) return
       publish('move.result', {
@@ -69,7 +73,7 @@ export function createRoomApplication ({ config, logger, metrics, onFatalError }
     onPlayerJoined: playerLifecycle.joined, onEvict: playerLifecycle.evicted
   })
   const gameMessageService = new GameMessageService({
-    players, levels, broadcaster, logger, stateDecode: room.playerStateDecode, packetDebug
+    players, levels, broadcaster, logger, stateDecode: room.playerStateDecode, packetDebug, metrics
   })
   const authorityElectionGate = new AuthorityElectionGate()
   levels.onAuthorityElected((levelId, authority, targetPlayer) => {
@@ -115,7 +119,7 @@ export function createRoomApplication ({ config, logger, metrics, onFatalError }
     onTransportDropped: () => reservations.transportDropped()
   })
   const tick = new RoomTick({
-    players, sessions, metrics, gameMessageService, moveService,
+    players, sessions, metrics, gameMessageService, moveService, levelService,
     reservations, migrationRosters, telemetry
   })
   const tickLoop = new TickLoop({ tickRate: room.tickRate, onTick: () => tick.tick(), logger })

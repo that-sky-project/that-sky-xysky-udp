@@ -1,0 +1,231 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { isDeepStrictEqual } from 'node:util';
+
+import {
+  decodePlayerState,
+  encodePlayerState,
+  isPlayerStatePristine
+} from '../src/protocol/types/PlayerState.js';
+import { PlayerStateReplication } from '../src/features/gamemsg/PlayerStateReplication.js';
+import { PlayerSnapshotState } from '../src/features/gamemsg/PlayerSnapshotState.js';
+import { SnapshotReader } from '../src/protocol/snapshot/SnapshotReader.js';
+import { SnapshotWriter } from '../src/protocol/snapshot/SnapshotWriter.js';
+import { JoinService } from '../src/features/join/JoinService.js';
+import { PlayerStore } from '../src/domain/PlayerStore.js';
+import { LevelStateStore } from '../src/domain/LevelStateStore.js';
+import { createPlayerLifecycle } from '../src/runtime/playerLifecycle.js';
+
+const logger = { debug () {}, warn () {}, info () {} };
+
+function encodeDefault () {
+  return encodePlayerState({ fields: {} });
+}
+
+function stateEntries (buffer) {
+  const out = [];
+  let offset = 0;
+  while (offset < buffer.length) {
+    const id = buffer[offset];
+    const length = buffer.readUInt32LE(offset + 1);
+    out.push({ id, raw: buffer.subarray(offset + 5, offset + 5 + length) });
+    offset += 5 + length;
+  }
+  assert.equal(offset, buffer.length);
+  return out;
+}
+
+test('decoded PlayerState keeps Buffer fields pristine across a round trip', () => {
+  const raw = encodeDefault();
+  const decoded = decodePlayerState(raw);
+
+  assert.equal(decoded.complete, true);
+  // Regression: structuredClone turned these Buffers into Uint8Arrays and made
+  // the preserveRaw comparison permanently false.
+  assert.equal(isDeepStrictEqual(decoded.fields, decoded._originalFields), true);
+  assert.equal(isPlayerStatePristine(decoded), true);
+  assert.deepEqual(encodePlayerState(decoded), raw);
+});
+
+test('serializedState forwards raw bytes until a field is actually mutated', () => {
+  const raw = encodeDefault();
+  const decoded = decodePlayerState(raw);
+  const replication = new PlayerStateReplication({ delivery: {}, broadcaster: {}, logger });
+  const player = { id: 1, levelId: 1, playerDelta: { rawState: raw, decodedState: decoded } };
+
+  const first = replication.serializedState(player);
+  assert.deepEqual(first, raw);
+  assert.equal(replication.toApi().rawRelayed, 1);
+
+  decoded.fields.followerPlayerId = 2;
+  decoded.fields.followerSlotA = 1;
+  decoded.fields.followerSlotB = 2;
+  assert.equal(isPlayerStatePristine(decoded), false);
+
+  const reencoded = replication.serializedState(player);
+  const back = decodePlayerState(reencoded);
+  assert.equal(back.fields.followerPlayerId, 2);
+  assert.equal(back.fields.followerSlotA, 1);
+  assert.equal(back.fields.followerSlotB, 2);
+  assert.equal(replication.toApi().reencoded, 1);
+  assert.strictEqual(replication.serializedState(player), reencoded);
+});
+
+test('bound-widened states are never re-encoded', () => {
+  const raw = encodeDefault();
+  const decoded = { ...decodePlayerState(raw), boundWidened: [{ key: 'x', min: 0, max: 2, encoded: 3, rawMax: 3 }] };
+  const replication = new PlayerStateReplication({ delivery: {}, broadcaster: {}, logger });
+  const player = { id: 1, levelId: 1, playerDelta: { rawState: raw, decodedState: decoded } };
+
+  assert.deepEqual(replication.serializedState(player), raw);
+  assert.equal(replication.toApi().rawRelayed, 1);
+  assert.equal(replication.toApi().reencoded, 0);
+});
+
+test('PlayerState relay only sends ids the target roster contained', () => {
+  function makePlayer (id, rosterIds) {
+    const player = {
+      id,
+      levelId: 1,
+      uuid: { toString: () => `u${id}` },
+      session: { id: `s${id}`, rosterIds, isActive: () => true },
+      playerDelta: new PlayerSnapshotState(),
+      levelDelta: new PlayerSnapshotState()
+    };
+    player.playerDelta.rawState = encodeDefault();
+    player.playerDelta.decodedState = { partial: true };
+    return player;
+  }
+
+  const source = makePlayer(1, new Set([1, 2, 3]));
+  const target = makePlayer(2, new Set([1, 2]));
+  const stale = makePlayer(3, new Set([1, 2]));
+  const players = [source, target, stale];
+  const captured = [];
+  const delivery = {
+    activePlayers: () => players,
+    snapshot: (player, type, frame) => captured.push({ player, frame })
+  };
+  const replication = new PlayerStateReplication({ delivery, broadcaster: {}, logger });
+
+  replication.sync();
+
+  const frame = captured.find(entry => entry.player === target).frame;
+  const decoded = new SnapshotReader().read(frame);
+  assert.equal(decoded.ok, true);
+  assert.deepEqual(stateEntries(decoded.data).map(entry => entry.id), [1]);
+
+  // The stale session knows 1 and 2, so it must not receive 3 either.
+  const staleFrame = captured.find(entry => entry.player === stale).frame;
+  const staleDecoded = new SnapshotReader().read(staleFrame);
+  assert.deepEqual(stateEntries(staleDecoded.data).map(entry => entry.id), [1, 2]);
+  assert.equal(replication.toApi().rosterFiltered, 1);
+});
+
+test('roster delivery updates each session ledger, including MOVING sessions', () => {
+  const players = new PlayerStore({ maxPlayers: 8 });
+  const levels = new LevelStateStore({ roomId: 1 });
+  const sessions = new Map();
+  const sent = new Map();
+
+  function makeSession (id, active = true) {
+    const session = {
+      id,
+      peerId: { toString: () => `peer-${id}` },
+      state: 'PENDING',
+      player: null,
+      closed: false,
+      rosterIds: new Set(),
+      sent: [],
+      isActive: () => active,
+      isPlayerSession: () => true,
+      transition (state) { this.state = state; },
+      attachPlayer (player) { this.player = player; }
+    };
+    sessions.set(id, session);
+    sent.set(id, session.sent);
+    return session;
+  }
+
+  const broadcaster = {
+    send (session, packet) { session.sent.push(packet); return 0; },
+    broadcast (packet, options = {}) {
+      for (const session of sessions.values()) {
+        if (session === options.exceptSession) continue;
+        if (options.playerOnly && !(options.includeMoving ? session.isPlayerSession() : session.isActive())) continue;
+        options.onDeliver?.(session);
+      }
+    }
+  };
+  const service = new JoinService({
+    players,
+    levels,
+    broadcaster,
+    logger,
+    metrics: { onlinePlayers: { set () {} } }
+  });
+
+  const first = makeSession('s1');
+  service.join(first, { uuid: { toString: () => 'u1' }, levelId: 1, levelChangeCount: 0 });
+  assert.deepEqual([...first.rosterIds].sort(), [1]);
+
+  // A session that is MOVING when the next player joins still receives the
+  // broadcast, so its ledger learns the new id.
+  const moving = makeSession('s2', false);
+  service.join(moving, { uuid: { toString: () => 'u2' }, levelId: 1, levelChangeCount: 0 });
+  assert.deepEqual([...moving.rosterIds].sort(), [1, 2]);
+
+  const third = makeSession('s3');
+  service.join(third, { uuid: { toString: () => 'u3' }, levelId: 1, levelChangeCount: 0 });
+
+  assert.deepEqual([...first.rosterIds].sort(), [1, 2, 3]);
+  assert.deepEqual([...moving.rosterIds].sort(), [1, 2, 3]);
+  assert.deepEqual([...third.rosterIds].sort(), [1, 2, 3]);
+});
+
+test('PlayerLeft delivery prunes the removed id from every session ledger', () => {
+  const player = {
+    id: 7,
+    levelId: 1,
+    lvSeq: 0,
+    session: { id: 's7', peerId: { toString: () => 'peer-7' } },
+    uuid: { toString: () => 'u7' },
+    leaveNotified: false
+  };
+  let capturedOptions;
+  const lifecycle = createPlayerLifecycle({
+    identity: { id: 1 },
+    publish () {},
+    sessions: { get: () => undefined, remove () {} },
+    players: { removeBySession: () => player },
+    levelService: { releaseAuthority () {} },
+    transport: {},
+    broadcaster: { broadcast (_packet, options) { capturedOptions = options; } },
+    moveService: { forgetPlayerMoves () {} },
+    reservations: {},
+    metrics: {},
+    logger
+  });
+
+  const session = { id: 's7', peerId: { toString: () => 'peer-7' }, finalized: false };
+  lifecycle.finalizeSession(session, 'test');
+
+  const peer = { rosterIds: new Set([7, 9]) };
+  capturedOptions.onDeliver(peer);
+  assert.deepEqual([...peer.rosterIds], [9]);
+});
+
+test('SnapshotWriter refuses oversized input instead of truncating it', () => {
+  const statuses = [];
+  const writer = new SnapshotWriter({ maxDataLength: 16, maxFrameLength: 32 });
+  writer.onSync(status => statuses.push(status));
+
+  assert.equal(writer.write(Buffer.alloc(32)), undefined);
+  assert.equal(writer.stats.dropped, 1);
+  assert.ok(statuses.includes('oversize'));
+
+  const frame = writer.write(Buffer.from([1, 2, 3]));
+  assert.ok(frame);
+  assert.equal(frame[0] !== 0 || frame[1] !== 0, true);
+  assert.equal(writer.stats.emitted, 1);
+});

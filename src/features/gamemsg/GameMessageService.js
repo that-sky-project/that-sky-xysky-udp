@@ -8,12 +8,13 @@ const RETIRED_TYPES = new Set([18, 19, 20, 21, 22, 24]);
 
 /** Entry policy and dispatch. Replication components own their complete workflows. */
 export class GameMessageService {
-  constructor({ players, levels, broadcaster, logger, stateDecode = 'full', packetDebug }) {
+  constructor({ players, levels, broadcaster, logger, stateDecode = 'full', packetDebug, metrics }) {
     this.players = players;
     this.logger = logger;
+    this.metrics = metrics;
     this.delivery = new GameMessageDelivery({ players, broadcaster });
-    this.playerStates = new PlayerStateReplication({ delivery: this.delivery, broadcaster, logger, stateDecode });
-    this.levelData = new LevelDataReplication({ levels, delivery: this.delivery, logger, packetDebug });
+    this.playerStates = new PlayerStateReplication({ delivery: this.delivery, broadcaster, logger, stateDecode, metrics });
+    this.levelData = new LevelDataReplication({ levels, delivery: this.delivery, logger, packetDebug, metrics });
     this.rpc = new RpcRelay({ delivery: this.delivery, logger });
   }
 
@@ -55,8 +56,11 @@ export class GameMessageService {
           }).filter(Boolean) };
         return;
       case GameMsgType.Metrics:
+        source.lastClientOnlyGameMsg = { type: payload.type, bytes: payload.payloadBytes?.length ?? 0, updatedAt: Date.now() };
+        return;
       case GameMsgType.LevelStateSideChannel:
         source.lastClientOnlyGameMsg = { type: payload.type, bytes: payload.payloadBytes?.length ?? 0, updatedAt: Date.now() };
+        this.levelData.handle(source, payload);
         return;
       case GameMsgType.SnapshotAck:
         source.playerDelta.ack(payload.playerAckSeq);
@@ -69,6 +73,7 @@ export class GameMessageService {
 
   syncPlayerStates() { this.playerStates.sync(); }
   syncLevelData() { this.levelData.sync(); }
+  playerStateStats() { return this.playerStates.toApi(); }
   sendElect(target, authority, initialData) { this.levelData.sendElect(target, authority, initialData); }
   sendRevokeAndElect(levelId, revokedAuthority, nextAuthority, initialData, reason = 0) {
     this.levelData.sendRevokeAndElect(levelId, revokedAuthority, nextAuthority, initialData, reason);

@@ -5,8 +5,8 @@ import { sendPacket } from '../broadcast/sendPacket.js';
 const MOVE_HISTORY_LIMIT = 200;
 
 export class MoveService {
-  constructor({ players, rooms, broadcaster, transport, levelService, logger, onMoveResult, finalizeSession, moveTimeoutMs = 20000 }) {
-    Object.assign(this, { players, rooms, broadcaster, transport, levelService, logger, onMoveResult, finalizeSession, moveTimeoutMs });
+  constructor({ players, rooms, broadcaster, transport, levelService, logger, onMoveResult, onSessionActive, finalizeSession, moveTimeoutMs = 20000 }) {
+    Object.assign(this, { players, rooms, broadcaster, transport, levelService, logger, onMoveResult, onSessionActive, finalizeSession, moveTimeoutMs });
     this.pendingMoves = new Map();
     this.moveHistory = new Map();
   }
@@ -87,6 +87,8 @@ export class MoveService {
     if (player.session.state === ConnectionState.MOVING) {
       player.session.transition(ConnectionState.ACTIVE);
       this.levelService?.rebalanceAuthority(player.levelId);
+      // Roster ids may have changed while this session was MOVING.
+      this.onSessionActive?.(player.session, player);
     }
     return true;
   }
@@ -107,6 +109,7 @@ export class MoveService {
       if (session.state === ConnectionState.MOVING) {
         session.transition(ConnectionState.ACTIVE);
         this.levelService?.rebalanceAuthority(player.levelId);
+        this.onSessionActive?.(session, player);
       }
     }
     this.recordHistory(matched.moveId, updated);
@@ -128,6 +131,7 @@ export class MoveService {
             this.send(player.session, { id: PacketIds.CancelMove, payload: { reason: 2 } });
             player.session.transition(ConnectionState.ACTIVE);
             this.levelService?.rebalanceAuthority(player.levelId);
+            this.onSessionActive?.(player.session, player);
           } catch { this.finalizeSource(player, 'move_timeout'); }
         } else this.finalizeSource(player, 'move_timeout');
       }

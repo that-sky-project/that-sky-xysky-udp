@@ -1,13 +1,26 @@
 import { PacketIds } from '../../protocol/PacketIds.js';
+import { ConnectionState } from '../../connection/states.js';
 import { activePlayers, activePlayersInLevel } from '../../domain/playerQueries.js';
 import { selectAuthorityCandidate } from '../../domain/authorityCandidates.js';
 
+const DEFAULT_PENDING_RESET_TTL_MS = 30_000;
+
 export class LevelService {
-  constructor({ players, levels, broadcaster, logger }) {
+  constructor({
+    players,
+    levels,
+    broadcaster,
+    logger,
+    pendingResetTtlMs = DEFAULT_PENDING_RESET_TTL_MS,
+    now = Date.now
+  }) {
     this.players = players;
     this.levels = levels;
     this.broadcaster = broadcaster;
     this.logger = logger;
+    this.pendingResetTtlMs = pendingResetTtlMs;
+    this.now = now;
+    this.pendingLevelResets = new Map();
   }
 
   changeLevel(session, payload) {
@@ -91,6 +104,10 @@ export class LevelService {
     const players = this._activeInLevel(levelId);
     this.levels.pruneAuthorityCandidatePenalties?.(levelId, players);
 
+    if (players.length > 0) {
+      this.pendingLevelResets.delete(levelId);
+    }
+
     if (
       current &&
       players.includes(current) &&
@@ -110,9 +127,50 @@ export class LevelService {
     }
 
     if (players.length === 0) {
-      this.levels.reset?.(levelId, { reason: 'level_empty' });
+      if (this._movingInLevel(levelId).length > 0) {
+        this.deferLevelReset(levelId, reason);
+      } else {
+        this.pendingLevelResets.delete(levelId);
+        this.levels.reset?.(levelId, { reason: 'level_empty' });
+      }
     }
     return { authority: undefined };
+  }
+
+  deferLevelReset(levelId, reason = 'level_empty') {
+    const deadline = this.now() + this.pendingResetTtlMs;
+    this.pendingLevelResets.set(levelId, deadline);
+    this.logger?.debug?.({ levelId, deadline, reason }, 'level data retained while players are MOVING');
+    return deadline;
+  }
+
+  expirePendingLevelResets(now = this.now()) {
+    let expired = 0;
+    for (const [levelId, deadline] of this.pendingLevelResets) {
+      if (deadline > now) continue;
+      this.pendingLevelResets.delete(levelId);
+      if (this._activeInLevel(levelId).length > 0) continue;
+      if (this._movingInLevel(levelId).length > 0) {
+        this.deferLevelReset(levelId, 'level_empty_after_move');
+        continue;
+      }
+      this.levels.reset?.(levelId, { reason: 'level_empty_after_move' });
+      expired += 1;
+    }
+    return expired;
+  }
+
+  _movingInLevel(levelId) {
+    const players = typeof this.players.listInLevel === 'function'
+      ? this.players.listInLevel(levelId)
+      : [];
+    return players.filter(player => {
+      const session = player.session;
+      if (!session || session.closed) return false;
+      return typeof session.state === 'string'
+        ? session.state === ConnectionState.MOVING
+        : false;
+    });
   }
 
   _activeInLevel(levelId) {

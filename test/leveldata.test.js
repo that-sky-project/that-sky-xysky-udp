@@ -163,6 +163,7 @@ test('the stream names the receiver level, which is the only field the client ch
     netVersion: new NetVersion([0x6752, 49307, 23536, 0, 0, 25536])
   });
   peerSession.attachPlayer(peer);
+  peer.levelReady = true;
 
   service.syncLevelData();
 

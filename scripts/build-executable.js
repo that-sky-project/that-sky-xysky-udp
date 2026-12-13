@@ -32,9 +32,6 @@ function copy(source, destination) {
   copyFileSync(source, destination, constants.COPYFILE_EXCL);
 }
 
-// Keep the official plugin's worker entry points and Pino overrides. Its 2.3.3
-// helper embeds the build machine's outdir (and an invalid import.meta fallback);
-// replace only that helper, before esbuild lowers the plugin's source to CJS.
 function relocatablePinoPlugin() {
   const plugin = pinoPlugin({ transports: ['pino-pretty'] });
   return {
@@ -84,7 +81,6 @@ function copyNativeRuntime(resources) {
   if (relativeAddon.startsWith('..') || path.isAbsolute(relativeAddon) || !relativeAddon.endsWith('.node')) {
     throw new Error(`Native addon must belong to the installed sky-enet package: ${addon}`);
   }
-  // Prove the selected binary loads in precisely the runtime being embedded.
   nativeRequire(addon);
   for (const [name, directory, files] of [
     ['sky-enet', nativeRoot, ['index.js', relativeAddon]],
@@ -101,7 +97,6 @@ function copyNativeRuntime(resources) {
       if (lstatSync(path.join(directory, file)).isFile()) copy(path.join(directory, file), path.join(destination, file));
     }
   }
-  // Verify the copied subtree independently of the development node_modules.
   createRequire(path.join(resources, 'package.json'))('sky-enet');
   return relativeAddon.replaceAll('\\', '/');
 }
@@ -123,7 +118,6 @@ async function copyNotices(destination, manifest) {
     for (const child of Object.keys(metadata.dependencies ?? {})) visit(child, directory);
   }
   for (const name of Object.keys(manifest.dependencies)) visit(name, root);
-  // The plugin's generated helper and workers also require their notices.
   visit('esbuild-plugin-pino', root);
   visit('thread-stream', packageRoot('pino'));
   const enetLicense = path.join(packageRoot('sky-enet'), 'enet', 'LICENSE');
@@ -195,7 +189,6 @@ async function main() {
       define: {
         __XYSKY_VERSION__: JSON.stringify(manifest.version),
         __XYSKY_EXECUTABLE__: 'true',
-        // Source-only package metadata is unreachable after version inlining.
         'import.meta.url': 'undefined',
         'process.env.WS_NO_BUFFER_UTIL': '"1"',
         'process.env.WS_NO_UTF_8_VALIDATE': '"1"'
@@ -227,7 +220,6 @@ async function main() {
       if (process.platform === 'win32') run(findSignTool(), ['remove', '/s', executable]);
       await inject(executable, 'NODE_SEA_BLOB', readFileSync(blob), { sentinelFuse: 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2' });
       if (process.platform === 'linux') chmodSync(executable, 0o755);
-      // Only our fixed preparation directory is removed, after validating ownership.
       assertRealDirectory(staging);
       if (JSON.parse(readFileSync(path.join(staging, markerName), 'utf8')).kind !== markerKind) throw new Error('Generated staging ownership marker changed');
       rmSync(preparation, { recursive: true });

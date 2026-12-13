@@ -13,9 +13,17 @@ import { SNAPSHOT_MAX_DATA_BYTES } from './constants.js';
 const MAX_WINDOW = 16;
 
 export class SnapshotWriter {
-  constructor({ keyframeInterval = 10, maxDataLength = SNAPSHOT_MAX_DATA_BYTES } = {}) {
+  constructor({
+    keyframeInterval = 10,
+    maxDataLength = SNAPSHOT_MAX_DATA_BYTES,
+    // Wire payload = 3-byte frame header + XOR/RLE body. RLE can expand
+    // isolated zero bytes, so the body is allowed a bounded multiple of the
+    // decoded state. Exceeding it is surfaced, never truncated.
+    maxFrameLength = maxDataLength * 2
+  } = {}) {
     this.keyframeInterval = keyframeInterval;
     this.maxDataLength = maxDataLength;
+    this.maxFrameLength = maxFrameLength;
     // Native Initialize seeds an empty sequence-1 base. Entries remain
     // newest-first here, so the oldest unacknowledged base is at the end.
     this.window = [new Snapshot(1, Buffer.alloc(0))];
@@ -25,16 +33,25 @@ export class SnapshotWriter {
     this.pendingAckSeq = null;
     this.forceNextKeyframe = false;
     this.onStatus = undefined;
+    this.stats = { emitted: 0, raw: 0, keyframes: 0, deltas: 0, dropped: 0, oversize: 0 };
+  }
+
+  _fail(reason) {
+    this.stats.dropped += 1;
+    this.stats.oversize += 1;
+    this.onStatus?.(reason);
+    return undefined;
   }
 
   onSync(callback) {
     this.onStatus = typeof callback === 'function' ? callback : undefined;
   }
 
-  /** Generate the next frame, matching the reference writer's configured limit. */
+  /** Generate the next frame. Oversized input is refused, never truncated. */
   write(data) {
     const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
-    const newLen = Math.min(buf.length, this.maxDataLength);
+    if (buf.length > this.maxDataLength) return this._fail('oversize');
+    const newLen = buf.length;
 
     if (this.window.length >= MAX_WINDOW) {
       if (this.resync) {
@@ -122,6 +139,7 @@ export class SnapshotWriter {
 
   /** raw frame: [save_seq, 0, chk, ...state] */
   _emitRaw(buf, newLen) {
+    if (3 + newLen > this.maxFrameLength) return this._fail('oversize_frame');
     const sv = this._allocateSaveSeq();
     const chk = fnv1a8(buf.subarray(0, newLen));
     const out = Buffer.allocUnsafe(3 + newLen);
@@ -131,6 +149,8 @@ export class SnapshotWriter {
     buf.copy(out, 3, 0, newLen);
     this._addToWindow(sv, buf.subarray(0, newLen));
     this._markAckRequired(sv);
+    this.stats.raw += 1;
+    this.stats.emitted += 1;
     return out;
   }
 
@@ -146,6 +166,9 @@ export class SnapshotWriter {
       this.window = [];
       return this._emitRaw(buf, newLen);
     }
+    // Never emit a payload the receiver's buffer cannot hold. Raw is the
+    // bounded fallback; if even raw does not fit, report and drop.
+    if (3 + rle.length > this.maxFrameLength) return this._emitRaw(buf, newLen);
     const sv = this._allocateSaveSeq();
     const chk = fnv1a8(rle);
     const out = Buffer.allocUnsafe(3 + rle.length);
@@ -155,6 +178,8 @@ export class SnapshotWriter {
     rle.copy(out, 3);
     this._addToWindow(sv, buf.subarray(0, newLen));
     this._markAckRequired(sv);
+    this.stats.keyframes += 1;
+    this.stats.emitted += 1;
     return out;
   }
 
@@ -170,6 +195,7 @@ export class SnapshotWriter {
       this.window = [];
       return this._emitRaw(buf, newLen);
     }
+    if (3 + rle.length > this.maxFrameLength) return this._emitKeyframe(buf, newLen);
     const chk = fnv1a8(rle);
     const out = Buffer.allocUnsafe(3 + rle.length);
     out[0] = 0; // save_seq = 0 for delta
@@ -177,6 +203,8 @@ export class SnapshotWriter {
     out[2] = chk;
     rle.copy(out, 3);
     // delta frames are NOT added to window
+    this.stats.deltas += 1;
+    this.stats.emitted += 1;
     return out;
   }
 }

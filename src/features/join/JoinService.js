@@ -27,6 +27,51 @@ export class JoinService {
     this.onEvict?.(previous);
   }
 
+  buildRoster(rosterEntries = []) {
+    const byUuid = new Map();
+    for (const current of this.players.list()) {
+      byUuid.set(current.uuid.toString(), {
+        netId: current.id,
+        uuid: current.uuid,
+        levelId: current.levelId
+      });
+    }
+    for (const entry of rosterEntries) {
+      const key = entry.uuid.toString();
+      if (!byUuid.has(key)) byUuid.set(key, entry);
+    }
+    return { id: PacketIds.EnterGame, payload: { players: [...byUuid.values()] } };
+  }
+
+  recordRoster(session, packet) {
+    if (!session) return undefined;
+    const ids = new Set(
+      (packet?.payload?.players ?? [])
+        .map(entry => Number(entry.netId ?? entry.id ?? 0))
+        .filter(id => Number.isInteger(id) && id > 0)
+    );
+    if (session.rosterIds instanceof Set) {
+      session.rosterIds.clear();
+      for (const id of ids) session.rosterIds.add(id);
+    } else {
+      session.rosterIds = ids;
+    }
+    return session.rosterIds;
+  }
+
+  resyncRoster(session, rosterEntries = []) {
+    const packet = this.buildRoster(rosterEntries);
+    try {
+      sendPacket(this.broadcaster, session, packet, undefined, 'EnterGame resync failed to queue');
+    } catch (error) {
+      this.logger?.warn?.({ err: error, sessionId: session?.id }, 'roster resync failed');
+      return undefined;
+    }
+    this.recordRoster(session, packet);
+    this.metrics?.rosterBroadcasts?.inc({ mode: 'resync' });
+    return packet;
+  }
+
   join(session, payload) {
     if (session.player) {
       return session.player;
@@ -65,24 +110,7 @@ export class JoinService {
     }
 
     const rosterEntries = migrationRoster?.entries ?? [];
-    const known = new Set();
-    const enterPlayers = [];
-    for (const entry of [...rosterEntries, ...this.players.list().map(current => ({
-      netId: current.id,
-      uuid: current.uuid,
-      levelId: current.levelId
-    }))]) {
-      const key = entry.uuid.toString();
-      if (known.has(key)) continue;
-      known.add(key);
-      enterPlayers.push(entry);
-    }
-    const enterGame = {
-      id: PacketIds.EnterGame,
-      payload: {
-        players: enterPlayers
-      }
-    };
+    const enterGame = this.buildRoster(rosterEntries);
     try {
       sendPacket(this.broadcaster, session, enterGame, undefined, 'EnterGame send failed to queue');
     } catch (error) {
@@ -90,12 +118,19 @@ export class JoinService {
       this.migration?.rollback?.(migrationRoster, playerId);
       throw error;
     }
+    this.recordRoster(session, enterGame);
     session.attachPlayer(player);
     session.transition(ConnectionState.ACTIVE);
     migrationRoster?.joined?.add(payload.uuid.toString());
     this.reservations?.consume(payload.uuid.toString());
     this.migration?.complete?.(migrationRoster);
-    this.broadcaster.broadcast(enterGame, { playerOnly: true, exceptSession: session });
+    this.broadcaster.broadcast(enterGame, {
+      playerOnly: true,
+      includeMoving: true,
+      exceptSession: session,
+      onDeliver: target => this.recordRoster(target, enterGame)
+    });
+    this.metrics?.rosterBroadcasts?.inc({ mode: 'join' });
 
     this.metrics.onlinePlayers.set(this.players.size);
     this.onPlayerJoined?.(player);

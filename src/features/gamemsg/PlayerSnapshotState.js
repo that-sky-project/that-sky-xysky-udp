@@ -119,6 +119,10 @@ export class PlayerSnapshotState {
   }
 
   toApi() {
-    return { ...this.stats, readAckSequence: this.readAckSequence };
+    return {
+      ...this.stats,
+      readAckSequence: this.readAckSequence,
+      writer: { ...(this.writer?.stats ?? {}) }
+    };
   }
 }
