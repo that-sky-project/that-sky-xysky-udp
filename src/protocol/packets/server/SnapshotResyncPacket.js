@@ -1,16 +1,14 @@
 import { PacketIds } from '../../PacketIds.js'
 
 /**
- * kNetMsg snapshot resync command (id 5) — client asm (sub_1A99E98 id-5
- * branch): unconditionally resets BOTH snapshot channels' Writer (window
- * seeded, 0x0101 "needs keyframe" flag written to state+0x2E3C0) and Reader,
- * then notifies the level layer. Zero payload.
+ * kNetMsg snapshot resync (id 5), zero payload.
  *
- * The server sends this when it detects a session's snapshot stream is past
- * repair — our SnapshotWriter signals `resyncfailed` when a resync window
- * halves twice without ack. After this packet the next PlayerStateDelta /
- * NetLevelData frame must be a raw keyframe, which the reset writers
- * guarantee.
+ * Legacy/register-only: Sky 0.35.6's Active and Pending server dispatchers
+ * (0x140ED1130 / `sub_121FD54`) route both id 0 and id 5 to their
+ * "Unknown message" branch. Snapshot recovery therefore does NOT depend on
+ * this packet; the node resets its own SnapshotWriter and forces a
+ * raw/keyframe on the next write. The packet stays registered so an unknown
+ * id-5 packet still decodes as a known zero-payload message for older builds.
  */
 export class SnapshotResyncPacket {
   static id = PacketIds.SnapshotResync

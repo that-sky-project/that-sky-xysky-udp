@@ -15,7 +15,7 @@ export class PlayerStore {
     return this.playersById.size;
   }
 
-  add({ session, uuid, levelId, netVersion, levelChangeCount, id }) {
+  add({ session, uuid, levelId, netVersion, levelChangeCount, id, clientInfo }) {
     if (this.size >= this.maxPlayers) {
       throw new StateError('room player limit reached', { maxPlayers: this.maxPlayers });
     }
@@ -28,7 +28,7 @@ export class PlayerStore {
     }
 
     const playerId = id === undefined ? this.allocateId() : this.claimId(id);
-    const player = new Player({ id: playerId, uuid, session, levelId, netVersion, levelChangeCount });
+    const player = new Player({ id: playerId, uuid, session, levelId, netVersion, levelChangeCount, clientInfo });
 
     this.playersById.set(playerId, player);
     this.playersBySession.set(session.id, player);

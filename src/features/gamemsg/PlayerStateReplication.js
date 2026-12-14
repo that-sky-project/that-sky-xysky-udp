@@ -1,5 +1,4 @@
 import { isDeepStrictEqual } from 'node:util';
-import { PacketIds } from '../../protocol/PacketIds.js';
 import { GameMsgType } from '../../protocol/packets/shared/GameMsgPacket.js';
 import {
   decodePlayerState,
@@ -31,6 +30,8 @@ export class PlayerStateReplication {
     this.encodedStates = new WeakMap();
     this.decodeWarnAt = new WeakMap();
     this.decodeDumpSignatures = new Set();
+    this.rosterWarned = new WeakSet();
+    this.flushScheduled = false;
     this.stats = {
       received: 0,
       decodeFailures: 0,
@@ -38,7 +39,10 @@ export class PlayerStateReplication {
       rawRelayed: 0,
       reencoded: 0,
       encodeFallbacks: 0,
-      rosterFiltered: 0
+      rosterFiltered: 0,
+      flushes: 0,
+      frames: 0,
+      forcedKeyframes: 0
     };
   }
 
@@ -61,6 +65,7 @@ export class PlayerStateReplication {
       return;
     }
     source.playerDelta.rawState = decoded.data;
+    source.playerDelta.relayPending = true;
     try {
       source.playerDelta.decodedState = this.decode(source, decoded.data);
       if (source.playerDelta.decodedState.complete) {
@@ -76,6 +81,22 @@ export class PlayerStateReplication {
       source.playerDelta.decodedState = partialPlayerState(decoded.data);
       this.reportDecodeFailure(source, decoded, payload, error);
     }
+    this.scheduleFlush();
+  }
+
+  scheduleFlush() {
+    if (this.flushScheduled) return;
+    this.flushScheduled = true;
+    const run = () => {
+      this.flushScheduled = false;
+      try {
+        this.flush();
+      } catch (error) {
+        this.logger?.error?.({ err: error }, 'player state relay flush failed');
+      }
+    };
+    if (typeof queueMicrotask === 'function') queueMicrotask(run);
+    else setImmediate(run);
   }
 
   decode(player, data) {
@@ -165,18 +186,29 @@ export class PlayerStateReplication {
 
   sync() {
     const players = this.delivery.activePlayers();
-    if (players.length < 2) return;
-    // Existing behavior checks both channels at the PlayerState tick boundary.
     for (const player of players) {
       for (const channel of [player.playerDelta, player.levelDelta]) {
         if (!channel.resyncRequired) continue;
         channel.resyncRequired = false;
-        this.broadcaster.send(player.session, { id: PacketIds.SnapshotResync, payload: {} });
-        this.logger.debug?.({ playerId: player.id, levelId: player.levelId }, 'snapshot window unrecoverable; sent resync command');
+        channel.writer?.forceKeyframe?.();
+        this.count('forcedKeyframes');
+        if (channel === player.playerDelta) channel.relayPending = true;
+        this.logger.debug?.({ playerId: player.id, levelId: player.levelId },
+          'snapshot window unrecoverable; forced raw keyframe');
       }
     }
+    this.flush();
+  }
+
+  flush() {
+    const players = this.delivery.activePlayers();
+    if (players.length < 2) return 0;
+    const pending = players.filter(player => player.playerDelta?.relayPending);
+    if (pending.length === 0) return 0;
+
     const entries = [];
-    for (const player of players) {
+    for (const player of pending) {
+      player.playerDelta.relayPending = false;
       const raw = this.serializedState(player);
       if (!raw?.length) continue;
       const entryBytes = 5 + raw.length;
@@ -189,21 +221,30 @@ export class PlayerStateReplication {
       header.writeUInt32LE(raw.length, 1);
       entries.push({ player, bytes: Buffer.concat([header, raw], entryBytes) });
     }
+    if (entries.length === 0) return 0;
+    this.stats.flushes += 1;
+
     // PlayerState is room-wide; RPC/level data use different recipient policies.
     for (const target of players) {
       const rosterIds = target.session?.rosterIds;
       if (!(rosterIds instanceof Set)) {
-        this.logger?.warn?.(
-          { playerId: target.id, sessionId: target.session?.id },
-          'skipped PlayerState relay: session has no roster ledger'
-        );
+        if (target.session && !this.rosterWarned.has(target.session)) {
+          this.rosterWarned.add(target.session);
+          this.logger?.warn?.(
+            { playerId: target.id, sessionId: target.session?.id },
+            'skipped PlayerState relay: session has no roster ledger'
+          );
+        }
         continue;
       }
       let batch = [], batchBytes = 0;
-      const flush = () => {
+      const flushBatch = () => {
         if (!batch.length) return;
         const frame = target.playerDelta.write(Buffer.concat(batch, batchBytes));
-        if (frame) this.delivery.snapshot(target, GameMsgType.PlayerStateDelta, frame);
+        if (frame) {
+          this.delivery.snapshot(target, GameMsgType.PlayerStateDelta, frame);
+          this.stats.frames += 1;
+        }
         batch = []; batchBytes = 0;
       };
       for (const { player, bytes } of entries) {
@@ -212,10 +253,11 @@ export class PlayerStateReplication {
           this.count('rosterFiltered');
           continue;
         }
-        if (batchBytes + bytes.length > SNAPSHOT_MAX_DATA_BYTES) flush();
+        if (batchBytes + bytes.length > SNAPSHOT_MAX_DATA_BYTES) flushBatch();
         batch.push(bytes); batchBytes += bytes.length;
       }
-      flush();
+      flushBatch();
     }
+    return entries.length;
   }
 }

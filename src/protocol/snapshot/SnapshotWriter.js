@@ -102,11 +102,11 @@ export class SnapshotWriter {
     return true;
   }
 
-  /** Reset and force the next write to emit a raw frame. */
+  /**
+   * Reset and force the next write to emit a raw frame. */
   forceKeyframe() {
-    this.window = [new Snapshot(1, Buffer.alloc(0))];
+    this.window = [];
     this.writeCount = 0;
-    this.nextSaveSeq = 2;
     this.resync = false;
     this.pendingAckSeq = null;
     this.forceNextKeyframe = false;
@@ -161,13 +161,6 @@ export class SnapshotWriter {
 
     const xorBuf = _xorDiff(buf, base.data, newLen);
     const rle = _rleEncode(xorBuf);
-    if (rle.length > xorBuf.length) {
-      this.resync = true;
-      this.window = [];
-      return this._emitRaw(buf, newLen);
-    }
-    // Never emit a payload the receiver's buffer cannot hold. Raw is the
-    // bounded fallback; if even raw does not fit, report and drop.
     if (3 + rle.length > this.maxFrameLength) return this._emitRaw(buf, newLen);
     const sv = this._allocateSaveSeq();
     const chk = fnv1a8(rle);
@@ -190,11 +183,6 @@ export class SnapshotWriter {
 
     const xorBuf = _xorDiff(buf, base.data, newLen);
     const rle = _rleEncode(xorBuf);
-    if (rle.length > xorBuf.length) {
-      this.resync = true;
-      this.window = [];
-      return this._emitRaw(buf, newLen);
-    }
     if (3 + rle.length > this.maxFrameLength) return this._emitKeyframe(buf, newLen);
     const chk = fnv1a8(rle);
     const out = Buffer.allocUnsafe(3 + rle.length);

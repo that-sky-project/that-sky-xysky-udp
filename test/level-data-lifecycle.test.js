@@ -6,6 +6,8 @@ import { LevelService } from '../src/features/level/LevelService.js'
 import { GameMessageService } from '../src/features/gamemsg/GameMessageService.js'
 import { GameMsgType } from '../src/protocol/packets/shared/GameMsgPacket.js'
 import { SnapshotReader } from '../src/protocol/snapshot/SnapshotReader.js'
+import { SnapshotWriter } from '../src/protocol/snapshot/SnapshotWriter.js'
+import { decodeNetLevelDataMsg, encodeNetLevelDataMsg } from '../src/protocol/types/NetLevelDataMsg.js'
 
 const logger = { info () {}, warn () {}, debug () {} }
 function fixture () {
@@ -102,4 +104,74 @@ test('LevelData uses only the recipient current level cache, and Elect cannot cr
   const count = f.sent.length
   f.messages.sendElect(d, a)
   assert.equal(f.sent.length, count, 'a level10 authority must not project its cached data into level20')
+})
+
+test('level snapshots are pushed once per change, never on idle ticks', () => {
+  const f = fixture(), a = f.add('a', 10), b = f.add('b', 10)
+  f.levels.setAuthority(10, a); f.save(10, [1])
+  b.levelReady = true
+
+  f.messages.syncLevelData()
+  assert.equal(f.sent.length, 1, 'initial snapshot reaches the observer')
+  f.messages.syncLevelData()
+  f.messages.syncLevelData()
+  assert.equal(f.sent.length, 1, 'identical snapshots are not re-sent')
+
+  f.save(10, [2])
+  f.messages.syncLevelData()
+  assert.equal(f.sent.length, 2, 'a changed snapshot is pushed exactly once')
+  f.messages.syncLevelData()
+  assert.equal(f.sent.length, 2)
+
+  // A newly ready observer still receives the current snapshot.
+  const c = f.add('c', 10)
+  c.levelReady = true
+  f.messages.syncLevelData()
+  assert.equal(f.sent.length, 3)
+  assert.equal(f.sent.at(-1).session, c.session)
+
+  // A same-level reload starts a new client level generation; the client's
+  // NetLevelClient no longer holds the snapshot, so it must be seeded again
+  // even though the level id and cached revision did not change.
+  b.changeLevel(10, b.netVersion, 2)
+  f.messages.syncLevelData()
+  assert.equal(f.sent.length, 4)
+  assert.equal(f.sent.at(-1).session, b.session)
+  f.messages.syncLevelData()
+  assert.equal(f.sent.length, 4, 'the new generation is seeded exactly once')
+})
+
+test('an authority upload is forwarded to observers on receipt, not on the tick', () => {
+  const f = fixture(), a = f.add('a', 10), b = f.add('b', 10)
+  f.levels.setAuthority(10, a); f.save(10, [1])
+  b.levelReady = true
+  f.messages.syncLevelData()
+  const before = f.sent.length
+
+  const body = Buffer.from([9, 9])
+  const raw = encodeNetLevelDataMsg({
+    electedPlayer: 0, levelId: 10,
+    authorityVersion: f.levels.getAuthorityVersion(10),
+    hasInitialData: true, levelData: body
+  })
+  const frame = new SnapshotWriter().write(raw)
+  f.messages.handle(a.session, {
+    type: GameMsgType.NetLevelData,
+    levelChangeCount: 1,
+    snapshot: { sequence: frame[0], base: frame[1], checksum: frame[2] },
+    payload: frame.subarray(3)
+  })
+
+  assert.equal(f.sent.length, before + 1, 'pushed during handle()')
+  const pushed = f.sent.at(-1)
+  assert.equal(pushed.session, b.session)
+  const decoded = new SnapshotReader().read({
+    ...pushed.packet.payload.snapshot,
+    payload: pushed.packet.payload.payload
+  })
+  assert.equal(decoded.ok, true)
+  assert.deepEqual(decodeNetLevelDataMsg(decoded.data).levelData, body)
+
+  f.messages.syncLevelData()
+  assert.equal(f.sent.length, before + 1, 'the tick does not duplicate the receipt push')
 })

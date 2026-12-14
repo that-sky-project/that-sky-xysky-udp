@@ -20,8 +20,8 @@ function makeSession (id, state = 'ACTIVE') {
     peerId: { toString: () => id },
     state,
     closed: false,
-    isActive: () => state === 'ACTIVE',
-    isPlayerSession: () => state === 'ACTIVE' || state === 'MOVING',
+    isActive () { return this.state === 'ACTIVE'; },
+    isPlayerSession () { return this.state === 'ACTIVE' || this.state === 'MOVING'; },
     transition (next) { this.state = next; },
     attachPlayer (player) { this.player = player; }
   };
@@ -44,7 +44,7 @@ function fixture () {
     player.levelReady = true;
     return { player, session };
   }
-  return { players, levels, levelService, messages, sent, add };
+  return { players, levels, levelService, messages, sent, add, broadcaster };
 }
 
 function uploadFor (levelId, version, body) {
@@ -147,6 +147,64 @@ test('revoke snapshots are rejected without a matching pending authority', () =>
   f.messages.handle(c.session, upload);
   assert.deepEqual(f.levels.loadLevelData(LEVEL).payload, Buffer.from([1]), 'unrelated player cannot overwrite');
   assert.ok(b);
+});
+
+test('a member joining an occupied level is seeded from the host cache, not its JoinGame blob', () => {
+  const f = fixture();
+  const host = f.add('host');
+  f.levels.setAuthority(LEVEL, host.player);
+  const hostData = Buffer.from([0xA1, 0xB2, 0xC3]);
+  f.levels.saveLevelData(LEVEL, { payload: hostData });
+
+  // Mirror composition: an elected authority pushes the cached snapshot to a
+  // player whose level generation just became ready (or to the whole level).
+  f.levels.onAuthorityElected((levelId, authority, targetPlayer) => {
+    const targets = targetPlayer
+      ? [targetPlayer]
+      : f.players.listActiveInLevel(levelId).filter(player => player.levelReady);
+    for (const player of targets) f.messages.sendElect(player, authority, f.levels.loadLevelData(levelId));
+  });
+
+  const joinService = new JoinService({
+    players: f.players,
+    levels: f.levels,
+    broadcaster: f.broadcaster,
+    logger,
+    metrics: { onlinePlayers: { set () {} } }
+  });
+  const memberSession = makeSession('member', 'PENDING');
+  const member = joinService.join(memberSession, {
+    uuid: { toString: () => 'member' },
+    levelId: LEVEL,
+    levelChangeCount: 0,
+    // A joining client's blob must never overwrite the host's cached level.
+    levelData: Buffer.from([0xEE, 0xEE]),
+    mergeState: 22
+  });
+  assert.equal(member.levelReady, false, 'join alone does not make the level ready');
+
+  f.levelService.changeLevel(memberSession, { levelId: LEVEL, levelChangeCount: 0, netVersion: undefined });
+
+  const elect = f.sent.find(entry => entry.session === memberSession &&
+    entry.packet.payload.type === GameMsgType.NetLevelDataElect);
+  assert.ok(elect, 'the ready member receives NetLevelDataElect');
+  const frame = new SnapshotReader().read({
+    ...elect.packet.payload.snapshot,
+    payload: elect.packet.payload.payload
+  });
+  assert.equal(frame.ok, true);
+  const message = decodeNetLevelDataMsg(frame.data);
+  assert.deepEqual(message.levelData, hostData, 'member receives the host cache');
+  assert.equal(message.electedPlayer, host.player.id);
+
+  // The tick stream seeds the member exactly once and then stays quiet.
+  f.messages.syncLevelData();
+  const pushes = f.sent.filter(entry => entry.session === memberSession &&
+    entry.packet.payload.type === GameMsgType.NetLevelData);
+  assert.equal(pushes.length, 1, 'one fallback type-11 snapshot');
+  f.messages.syncLevelData();
+  assert.equal(f.sent.filter(entry => entry.session === memberSession &&
+    entry.packet.payload.type === GameMsgType.NetLevelData).length, 1);
 });
 
 test('level data sync only targets level-ready players', () => {

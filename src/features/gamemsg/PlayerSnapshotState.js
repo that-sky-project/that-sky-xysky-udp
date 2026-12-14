@@ -7,6 +7,7 @@ export class PlayerSnapshotState {
     this.decodeFields = decodeFields;
     this.onResyncRequired = onResyncRequired;
     this.resyncRequired = false;
+    this.relayPending = false;
     this.rawState = null;
     this.decodedState = null;
     this.readAckSequence = undefined;
@@ -112,6 +113,7 @@ export class PlayerSnapshotState {
     this.stats.lastWriteStatus = 'reset';
     this.stats.droppedWrites = 0;
     this.resyncRequired = false;
+    this.relayPending = false;
     this.rawState = null;
     this.decodedState = null;
     this.readAckSequence = undefined;

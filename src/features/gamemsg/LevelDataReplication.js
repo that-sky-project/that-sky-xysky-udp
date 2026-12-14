@@ -18,6 +18,7 @@ export class LevelDataReplication {
     this.metrics = metrics;
     this.now = now;
     this.pendingRevokes = new Map();
+    this.lastSentKey = new WeakMap();
   }
 
   warn(meta, message) {
@@ -85,6 +86,7 @@ export class LevelDataReplication {
       dataLength: message.dataLength ?? message.levelData?.length ?? 0,
       payload: message.levelData, updatedAt: Date.now(), authorityPlayerId: source.id
     });
+    this.pushLevelData(source.levelId);
   }
 
   heartbeat(source, payload) {
@@ -212,6 +214,37 @@ export class LevelDataReplication {
     const cached = this.levels.loadLevelData(levelId);
     if (!authority || !cached) return false;
     const authorityVersion = version ?? this.levels.getAuthorityVersion(levelId);
+    const bytes = this.encodeLevelData(levelId, authority, cached, authorityVersion);
+    if (!bytes) return false;
+    const frame = target.levelDelta?.write(bytes);
+    if (!frame) return false;
+    this.delivery.snapshot(target, GameMsgType.NetLevelData, frame);
+    this.lastSentKey.set(target, this.levelDataKey(target, levelId, authority, cached, authorityVersion));
+    return true;
+  }
+
+  pushLevelData(levelId, { version, exclude } = {}) {
+    const authority = this.levels.getAuthority(levelId);
+    const cached = this.levels.loadLevelData(levelId);
+    if (!authority || !cached) return 0;
+    const authorityVersion = version ?? ((this.levels.getAuthorityVersion(levelId) + 1) & 0xffff);
+    const bytes = this.encodeLevelData(levelId, authority, cached, authorityVersion);
+    if (!bytes) return 0;
+    let sent = 0;
+    for (const target of this.delivery.activeInLevel(levelId)) {
+      if (target === authority || target === exclude || !target.levelReady) continue;
+      const key = this.levelDataKey(target, levelId, authority, cached, authorityVersion);
+      if (this.lastSentKey.get(target) === key) continue;
+      const frame = target.levelDelta?.write(bytes);
+      if (!frame) continue;
+      this.delivery.snapshot(target, GameMsgType.NetLevelData, frame);
+      this.lastSentKey.set(target, key);
+      sent += 1;
+    }
+    return sent;
+  }
+
+  encodeLevelData(levelId, authority, cached, authorityVersion) {
     const payload = Buffer.from(cached.payload ?? Buffer.alloc(0));
     const bytes = encodeNetLevelDataMsg({
       ...cached,
@@ -221,11 +254,11 @@ export class LevelDataReplication {
       hasInitialData: payload.length > 0,
       levelData: payload
     });
-    if (bytes.length > SNAPSHOT_MAX_DATA_BYTES) return false;
-    const frame = target.levelDelta?.write(bytes);
-    if (!frame) return false;
-    this.delivery.snapshot(target, GameMsgType.NetLevelData, frame);
-    return true;
+    return bytes.length > SNAPSHOT_MAX_DATA_BYTES ? null : bytes;
+  }
+
+  levelDataKey(target, levelId, authority, cached, authorityVersion) {
+    return `${levelId}:${target.lvSeq}:${authority.id}:${authorityVersion}:${cached.revision ?? 0}`;
   }
 
   expirePendingRevokes(now = this.now()) {
@@ -295,17 +328,10 @@ export class LevelDataReplication {
 
   sync() {
     this.expirePendingRevokes();
+    const levelIds = new Set();
     for (const target of this.delivery.activePlayers()) {
-      const levelId = target.levelId;
-      if (levelId == null || !target.levelReady) continue;
-      const authority = this.levels.getAuthority(levelId), cached = this.levels.loadLevelData(levelId);
-      if (!authority || authority === target || !cached) continue;
-      const bytes = encodeNetLevelDataMsg({ ...cached, electedPlayer: authority.id,
-        authorityVersion: (this.levels.getAuthorityVersion(levelId) + 1) & 0xffff,
-        levelId, hasInitialData: (cached.payload?.length ?? 0) > 0, levelData: cached.payload ?? Buffer.alloc(0) });
-      if (bytes.length > SNAPSHOT_MAX_DATA_BYTES) continue;
-      const frame = target.levelDelta.write(bytes);
-      if (frame) this.delivery.snapshot(target, GameMsgType.NetLevelData, frame);
+      if (target.levelId != null) levelIds.add(target.levelId);
     }
+    for (const levelId of levelIds) this.pushLevelData(levelId);
   }
 }

@@ -70,13 +70,14 @@ test('opaque relay is level-scoped, excludes source and stamps recipient generat
   assert.deepEqual(f.sent[0].packet.payload.payloadBytes, bytes)
 })
 
-test('raw PlayerState is repeatedly relayed across levels without echoing the source', () => {
+test('raw PlayerState is relayed once per received sample, across levels, without echoing the source', () => {
   const f = fixture(), source = f.add('a', 1), target = f.add('b', 2, 7)
   const raw = Buffer.from([1, 2, 3, 4])
   source.playerDelta.rawState = raw
   source.playerDelta.decodedState = { partial: true }
   const reader = new SnapshotReader()
   for (let index = 0; index < 3; index++) {
+    source.playerDelta.relayPending = true
     f.service.syncPlayerStates()
     const entry = f.sent.at(-1)
     assert.equal(entry.session, target.session)
@@ -85,7 +86,19 @@ test('raw PlayerState is repeatedly relayed across levels without echoing the so
     assert.equal(frame.ok, true)
     assert.deepEqual(stateEntries(frame.data), [{ id: source.id, raw }])
   }
-  assert.equal(f.sent.length, 3, 'unchanged raw state is not deduplicated out')
+  assert.equal(f.sent.length, 3, 'one relay per fresh sample')
+  f.service.syncPlayerStates()
+  assert.equal(f.sent.length, 3, 'an idle tick must not duplicate the last sample')
+})
+
+test('a received state is forwarded on the next microtask, not on the tick', async () => {
+  const f = fixture(), source = f.add('a', 1), target = f.add('b', 1)
+  f.service.handle(source.session, upload(Buffer.alloc(13)))
+  assert.equal(f.sent.length, 0, 'no relay before the scheduled flush runs')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(f.sent.length, 1, 'flush ran without waiting for the room tick')
+  assert.equal(f.sent[0].session, target.session)
+  assert.equal(source.playerDelta.relayPending, false)
 })
 
 test('state decode failure preserves raw input and falls back to partial fields', () => {
@@ -105,6 +118,7 @@ test('state encoding failure falls back to original bytes', () => {
   f.add('b', 1)
   const raw = Buffer.from([9, 8, 7])
   source.playerDelta.rawState = raw
+  source.playerDelta.relayPending = true
   source.playerDelta.decodedState = { get fields () { throw new Error('encode fixture') } }
   f.service.syncPlayerStates()
   const payload = f.sent[0].packet.payload
@@ -126,6 +140,7 @@ test('maximum eight-player batches stay within snapshot bounds and carry seven o
   for (let index = 0; index < 8; index++) {
     const player = f.add(String(index), index % 2)
     player.playerDelta.rawState = Buffer.alloc(PLAYER_STATE_MAX_BYTES, index)
+    player.playerDelta.relayPending = true
     player.playerDelta.decodedState = { partial: true }
   }
   f.service.syncPlayerStates()
@@ -157,17 +172,22 @@ test('ACK messages apply to both existing channel writers and advertise reader a
   assert.deepEqual(f.sent[0].packet.payload, { type: GameMsgType.SnapshotAck, levelChangeCount: 4, sourcePlayer: 0, playerAckSeq: 0, levelAckSeq: 3 })
 })
 
-test('resync signalling retains both-channel checks and does not repeat cleared requests', () => {
+test('unrecoverable snapshot windows force a local keyframe instead of NetMsg 5', () => {
   const f = fixture(), source = f.add('a', 1)
   f.add('b', 1)
+  const forced = []
+  source.playerDelta.writer.forceKeyframe = () => forced.push('player')
+  source.levelDelta.writer.forceKeyframe = () => forced.push('level')
   source.playerDelta.resyncRequired = true
   source.levelDelta.resyncRequired = true
   f.service.syncPlayerStates()
-  assert.equal(f.sent.filter(entry => entry.packet.id === PacketIds.SnapshotResync).length, 2)
+  assert.deepEqual(forced.sort(), ['level', 'player'])
   assert.equal(source.playerDelta.resyncRequired, false)
   assert.equal(source.levelDelta.resyncRequired, false)
+  assert.equal(f.sent.filter(entry => entry.packet.id === PacketIds.SnapshotResync).length, 0,
+    '0.35.6 treats NetMsg 5 as unknown, so nothing is sent')
   f.service.syncPlayerStates()
-  assert.equal(f.sent.length, 2)
+  assert.deepEqual(forced.sort(), ['level', 'player'], 'cleared flags do not repeat the reset')
 })
 
 test('RPC remains routed through the existing router and records stale drops', () => {

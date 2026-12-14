@@ -59,6 +59,28 @@ export class JoinService {
     return session.rosterIds;
   }
 
+  seedLevelData(payload) {
+    const levelId = payload?.levelId;
+    const data = payload?.levelData;
+    if (!Number.isInteger(levelId) || levelId < 0) return false;
+    if (!Buffer.isBuffer(data) || data.length === 0) return false;
+    if (this.levels.getAuthority(levelId) || this.levels.loadLevelData(levelId)) return false;
+    try {
+      this.levels.saveLevelData(levelId, {
+        payload: data,
+        mergeState: payload.mergeState ?? 0,
+        levelHash: payload.netVersion?.levelHash ?? 0,
+        authorityVersion: this.levels.getAuthorityVersion(levelId),
+        updatedAt: Date.now()
+      });
+    } catch (error) {
+      this.logger?.warn?.({ err: error, levelId, bytes: data.length }, 'failed to seed level data from JoinGame');
+      return false;
+    }
+    this.logger?.debug?.({ levelId, bytes: data.length }, 'seeded level data from JoinGame');
+    return true;
+  }
+
   resyncRoster(session, rosterEntries = []) {
     const packet = this.buildRoster(rosterEntries);
     try {
@@ -94,6 +116,20 @@ export class JoinService {
       this.evictSession(previous);
     }
 
+    const clientInfo = {
+      serverVersion: payload.serverVersion,
+      clientVersion: payload.clientVersion,
+      rpcHash: payload.rpcHash,
+      localPlayerId: payload.localPlayerId,
+      currentPlayerId: payload.currentPlayerId,
+      levelSummary: payload.levelSummary,
+      moving: payload.moving,
+      hasTransferAddress: payload.hasTransferAddress,
+      transferAddress: payload.transferAddress,
+      mergeState: payload.mergeState,
+      moveResult: payload.moveResult
+    };
+
     let player;
     try {
       player = this.players.add({
@@ -102,7 +138,8 @@ export class JoinService {
         levelId: payload.levelId ?? 0,
         netVersion: payload.netVersion,
         levelChangeCount: payload.levelChangeCount,
-        id: playerId
+        id: playerId,
+        clientInfo
       });
     } catch (error) {
       this.migration?.rollback?.(migrationRoster, playerId);
@@ -131,6 +168,7 @@ export class JoinService {
       onDeliver: target => this.recordRoster(target, enterGame)
     });
     this.metrics?.rosterBroadcasts?.inc({ mode: 'join' });
+    this.seedLevelData(payload);
 
     this.metrics.onlinePlayers.set(this.players.size);
     this.onPlayerJoined?.(player);
@@ -146,8 +184,26 @@ export class JoinService {
       peerId: session.peerId.toString(),
       playerId: player.id,
       uuid: player.uuid.toString(),
-      levelId: player.levelId
+      levelId: player.levelId,
+      serverVersion: player.client.serverVersion,
+      clientVersion: player.client.clientVersion,
+      rpcHash: player.client.rpcHash,
+      localPlayerId: player.client.localPlayerId,
+      currentPlayerId: player.client.currentPlayerId,
+      levelSummaryBytes: player.client.levelSummary?.length ?? 0,
+      moving: player.client.moving,
+      hasTransferAddress: player.client.hasTransferAddress,
+      transferAddress: player.client.transferAddress,
+      mergeState: player.client.mergeState,
+      moveResult: player.client.moveResult
     }, 'player joined');
+    if (player.client.moveResult) {
+      this.logger.warn?.({
+        playerId: player.id,
+        uuid: player.uuid.toString(),
+        moveResult: player.client.moveResult
+      }, 'client joined after a nonzero move result');
+    }
 
     return player;
   }

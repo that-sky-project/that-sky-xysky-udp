@@ -93,6 +93,7 @@ test('PlayerState relay only sends ids the target roster contained', () => {
       levelDelta: new PlayerSnapshotState()
     };
     player.playerDelta.rawState = encodeDefault();
+    player.playerDelta.relayPending = true;
     player.playerDelta.decodedState = { partial: true };
     return player;
   }
@@ -213,6 +214,35 @@ test('PlayerLeft delivery prunes the removed id from every session ledger', () =
   const peer = { rosterIds: new Set([7, 9]) };
   capturedOptions.onDeliver(peer);
   assert.deepEqual([...peer.rosterIds], [9]);
+});
+
+test('forced keyframes emit a raw frame the reader accepts without any base', () => {
+  const writer = new SnapshotWriter();
+  assert.ok(writer.write(Buffer.from([1, 2, 3])));
+  writer.forceKeyframe();
+  const frame = writer.write(Buffer.from([4, 5, 6]));
+  assert.ok(frame);
+  assert.equal(frame[1], 0, 'raw frames carry base_seq 0');
+
+  // Even a reader that dropped every base (e.g. long after the acked
+  // keyframe was evicted) accepts the raw frame and resumes.
+  const reader = new SnapshotReader();
+  reader.window = [];
+  reader.waitingForKeyframe = true;
+  const decoded = reader.read(frame);
+  assert.equal(decoded.ok, true);
+  assert.deepEqual(decoded.data, Buffer.from([4, 5, 6]));
+  assert.equal(reader.waitingForKeyframe, false);
+});
+
+test('an RLE-expanded diff stays a base-referencing frame instead of a raw reset', () => {
+  const writer = new SnapshotWriter();
+  writer.write(Buffer.from([0xAA, 0x00, 0xAA, 0x00]));
+  // Isolated zero bytes make the XOR-RLE payload larger than the raw diff.
+  const frame = writer.write(Buffer.from([0xAA, 0x01, 0xAA, 0x00, 0xAA]));
+  assert.ok(frame);
+  assert.equal(frame[0], 0, 'delta frame (save_seq 0)');
+  assert.notEqual(frame[1], 0, 'still references the base instead of resetting');
 });
 
 test('SnapshotWriter refuses oversized input instead of truncating it', () => {

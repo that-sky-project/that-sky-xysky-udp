@@ -143,9 +143,11 @@ export class LevelStateStore {
         expectedVersion: this.getAuthorityVersion(levelId) });
     }
     this.authorityVersions.set(levelId, authorityVersion);
+    const revision = (this.levelData.get(levelId)?.revision ?? 0) + 1;
     this.levelData.set(levelId, {
       electedPlayer: authority?.id ?? data.authorityPlayerId ?? 0,
       authorityVersion,
+      revision,
       mergeState: data.mergeState ?? 0,
       unknown2: data.unknown2 ?? 0,
       unknown3: data.unknown3 ?? 0,
@@ -195,6 +197,7 @@ export class LevelStateStore {
         penalizedAuthorityPlayerIds: Array.from(this.penalizedAuthorityCandidates.get(levelId)?.keys() ?? [], player => player.id),
         hasLevelData: Boolean(state),
         levelDataBytes: state?.payload?.length ?? 0,
+        levelDataRevision: state?.revision ?? 0,
         levelHash: state?.levelHash ?? 0,
         mergeState: state?.mergeState ?? 0,
         updatedAt: state?.updatedAt
