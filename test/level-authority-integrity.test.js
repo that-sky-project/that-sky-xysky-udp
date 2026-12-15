@@ -1,15 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { PlayerStore } from '../src/domain/PlayerStore.js';
-import { LevelStateStore } from '../src/domain/LevelStateStore.js';
-import { LevelService } from '../src/features/level/LevelService.js';
-import { GameMessageService } from '../src/features/gamemsg/GameMessageService.js';
-import { JoinService } from '../src/features/join/JoinService.js';
-import { GameMsgType } from '../src/protocol/packets/shared/GameMsgPacket.js';
-import { SnapshotWriter } from '../src/protocol/snapshot/SnapshotWriter.js';
-import { SnapshotReader } from '../src/protocol/snapshot/SnapshotReader.js';
-import { encodeNetLevelDataMsg, decodeNetLevelDataMsg } from '../src/protocol/types/NetLevelDataMsg.js';
+import { PlayerStore } from '../src/domain/PlayerStore.ts';
+import { LevelStateStore } from '../src/domain/LevelStateStore.ts';
+import { LevelService } from '../src/features/level/LevelService.ts';
+import { GameMessageService } from '../src/features/gamemsg/GameMessageService.ts';
+import { JoinService } from '../src/features/join/JoinService.ts';
+import { GameMsgType } from '../src/protocol/packets/shared/GameMsgPacket.ts';
+import { SnapshotWriter } from '../src/protocol/snapshot/SnapshotWriter.ts';
+import { SnapshotReader } from '../src/protocol/snapshot/SnapshotReader.ts';
+import { encodeNetLevelDataMsg, decodeNetLevelDataMsg } from '../src/protocol/types/NetLevelDataMsg.ts';
 
 const LEVEL = 424242;
 const logger = { info () {}, warn () {}, debug () {} };

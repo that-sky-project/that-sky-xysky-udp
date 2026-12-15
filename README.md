@@ -214,6 +214,7 @@ No configuration field stores the mutable runtime room identity.
 | `room.move_timeout_ms` | `20000` | `--move-timeout-ms`: integer 1–2147483647 |
 | `room.player_state_decode` | `full` | `--player-state-decode`: full/basic |
 | `qwd.url` | `""` | `--qwd-url`: empty, ws:// or wss:// |
+| `qwd.token` | `""` | Bearer token sent with the upgrade; required when the manager sets `http.apiToken` |
 | `metrics.enabled` | `false` | `--metrics` / `--no-metrics` |
 | `metrics.host` | `127.0.0.1` | `--metrics-host`: HTTP bind hostname/IP |
 | `metrics.port` | `9100` | `--metrics-port`: integer 1–65535 |

@@ -39,6 +39,9 @@ qwd:
   # Empty (default) = standalone: no manager connection or registration.
   # Otherwise ws:// or wss:// URL, without credentials/fragment; paths/queries allowed.
   url: ""
+  # Required when the manager sets http.apiToken: the upgrade is authenticated
+  # before a socket exists, so a node without this token is refused.
+  token: ""
 
 metrics:
   # Optional, separate Prometheus HTTP service. Default false opens no listener.

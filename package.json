@@ -4,15 +4,17 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "node src/main.js",
-    "dev": "node --watch src/main.js",
+    "start": "node src/main.ts",
+    "dev": "node --watch src/main.ts",
     "check": "node scripts/check.js",
-    "schema": "node src/config/generateSchemas.js",
+    "typecheck": "tsc -p tsconfig.json",
+    "schema": "node src/config/generateSchemas.ts",
     "build:executable": "node scripts/build-executable.js",
     "package:executable": "node scripts/package-executable.js",
     "test": "node --test"
   },
   "dependencies": {
+    "@that-sky/qwd-protocol": "file:../../that-sky-qwd-protocol",
     "commander": "^14.0.0",
     "pino": "^9.7.0",
     "pino-pretty": "^13.0.0",
@@ -27,9 +29,12 @@
     "node": ">=20.0.0"
   },
   "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/ws": "^8.18.2",
     "esbuild": "0.25.8",
     "esbuild-plugin-pino": "2.3.3",
     "node-gyp": "11.5.0",
-    "postject": "1.0.0-alpha.6"
+    "postject": "1.0.0-alpha.6",
+    "typescript": "^7.0.2"
   }
 }

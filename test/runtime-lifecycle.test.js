@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { RoomServer } from '../src/runtime/RoomServer.js';
-import { EnetServer } from '../src/transport/EnetServer.js';
+import { RoomServer } from '../src/runtime/RoomServer.ts';
+import { EnetServer } from '../src/transport/EnetServer.ts';
 
 const logger = { info() {}, warn() {}, error() {} };
 

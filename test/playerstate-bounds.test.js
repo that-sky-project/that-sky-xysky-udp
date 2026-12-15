@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { decodePlayerState, encodePlayerState } from '../src/protocol/types/PlayerState.js'
+import { decodePlayerState, encodePlayerState } from '../src/protocol/types/PlayerState.ts'
 
 // Official 0.35.1 C2S PlayerState (packetdump_20261112162042, decompressed via
 // the session snapshot channel). The Nov-12 session only exercised mode=0 /

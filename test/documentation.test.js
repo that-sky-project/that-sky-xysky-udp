@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { configSchema } from '../src/config/schema.js';
-import { createCli } from '../src/config/cli.js';
+import { configSchema } from '../src/config/schema.ts';
+import { createCli } from '../src/config/cli.ts';
 
 const documents = ['README.md', 'README_zh.md'].map(name => ({
   name,

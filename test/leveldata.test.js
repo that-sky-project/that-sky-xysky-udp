@@ -1,14 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { PlayerStore } from '../src/domain/PlayerStore.js';
-import { LevelStateStore } from '../src/domain/LevelStateStore.js';
-import { GameMessageService } from '../src/features/gamemsg/GameMessageService.js';
-import { GameMsgType } from '../src/protocol/packets/shared/GameMsgPacket.js';
-import { NetVersion } from '../src/protocol/types/NetVersion.js';
-import { decodeNetLevelDataMsg } from '../src/protocol/types/NetLevelDataMsg.js';
-import { SnapshotReader } from '../src/protocol/snapshot/SnapshotReader.js';
-import { PacketIds } from '../src/protocol/PacketIds.js';
+import { PlayerStore } from '../src/domain/PlayerStore.ts';
+import { LevelStateStore } from '../src/domain/LevelStateStore.ts';
+import { GameMessageService } from '../src/features/gamemsg/GameMessageService.ts';
+import { GameMsgType } from '../src/protocol/packets/shared/GameMsgPacket.ts';
+import { NetVersion } from '../src/protocol/types/NetVersion.ts';
+import { decodeNetLevelDataMsg } from '../src/protocol/types/NetLevelDataMsg.ts';
+import { SnapshotReader } from '../src/protocol/snapshot/SnapshotReader.ts';
+import { PacketIds } from '../src/protocol/PacketIds.ts';
 
 /**
  * These regressions are lifted straight out of the official-server capture

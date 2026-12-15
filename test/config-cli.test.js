@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createCli, parseCliArgs } from '../src/config/cli.js';
-import { loadConfig } from '../src/config/index.js';
+import { createCli, parseCliArgs } from '../src/config/cli.ts';
+import { loadConfig } from '../src/config/index.ts';
 
 const output = callback => {
   const original = process.stdout.write;

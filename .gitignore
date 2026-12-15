@@ -14,3 +14,4 @@ Thumbs.db
 # Keep local capture fixtures ignored; retain all regression tests.
 test/*
 !test/*.test.js
+!test/*.test.ts

@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import http from 'node:http'
 import WebSocket, { WebSocketServer } from 'ws'
-import { QwdClient } from '../src/qwd/QwdClient.js'
-import { createWebSocketImpl } from '../src/qwd/WebSocketAdapter.js'
+import { QwdClient } from '../src/qwd/QwdClient.ts'
+import { createWebSocketImpl } from '../src/qwd/WebSocketAdapter.ts'
 
 const log = { info () {}, warn () {}, debug () {} }
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -53,9 +53,9 @@ test('loopback ws proves real ping/pong, server-drop reconnect, full resync, ACK
   qwd.lastActivityAt = 0
   qwd.transport.ping()
   await until(() => pings === 1 && qwd.lastActivityAt > 0)
-  peers[0].send(JSON.stringify({ v: 1, id: 0, cmd: 'room.test', data: {} }))
-  await until(() => messages.some(row => row.data.id === 0))
-  assert.equal(messages.find(row => row.data.id === 0).data.code, 0)
+  peers[0].send(JSON.stringify({ v: 1, id: 1, cmd: { _tag: 'room.test' } }))
+  await until(() => messages.some(row => row.data.id === 1))
+  assert.equal(messages.find(row => row.data.id === 1).data.code, 0)
   const epoch = qwd.connectionEpoch
   peers[0].terminate()
   await until(() => dropped === 1)
@@ -65,7 +65,7 @@ test('loopback ws proves real ping/pong, server-drop reconnect, full resync, ACK
   assert.equal(qwd.socket, rw)
   assert(qwd.connectionEpoch > epoch)
   assert.equal(qwd.queue.length, 0)
-  assert.deepEqual(messages.filter(row => row.peer === peers[1]).map(row => row.data.event), ['node.ready', 'room.created'])
+  assert.deepEqual(messages.filter(row => row.peer === peers[1]).map(row => row.data.event._tag), ['node.ready', 'room.created'])
   const closed = once(native[1], 'close')
   const stopping = qwd.stop()
   assert.equal(qwd.stop(), stopping)

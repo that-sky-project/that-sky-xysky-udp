@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import { build } from 'esbuild';
 import { stringify } from 'yaml';
-import { configSchema, debugFileSchema } from '../src/config/schema.js';
+import { configSchema, debugFileSchema } from '../src/config/schema.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const require = createRequire(import.meta.url);

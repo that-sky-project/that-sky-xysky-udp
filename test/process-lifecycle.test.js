@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { createProcessLifecycle } from '../src/processLifecycle.js';
+import { createProcessLifecycle } from '../src/processLifecycle.ts';
 
 function fixture(timeoutMs = 1000) {
   const process = new EventEmitter();

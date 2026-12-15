@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { decodeNetLevelDataMsg, encodeNetLevelDataMsg, NET_LEVEL_DATA_HEADER_BYTES } from '../src/protocol/types/NetLevelDataMsg.js'
-import { SnapshotReader } from '../src/protocol/snapshot/SnapshotReader.js'
+import { decodeNetLevelDataMsg, encodeNetLevelDataMsg, NET_LEVEL_DATA_HEADER_BYTES } from '../src/protocol/types/NetLevelDataMsg.ts'
+import { SnapshotReader } from '../src/protocol/snapshot/SnapshotReader.ts'
 
 // Official empty Elect, packetdump_20261112162042 seq 369. The first three
 // bytes are Snapshot [save=2, base=1, checksum=0x18]; the remainder is XOR-RLE.

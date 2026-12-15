@@ -29,7 +29,7 @@ test('real CLI boots ENet, exports metrics, and gracefully stops on SIGTERM', { 
   // Windows kill(SIGTERM) terminates a process without dispatching Node handlers.
   // A test-only preload forwards IPC to the real signal handler instead.
   const preload = 'data:text/javascript,' + encodeURIComponent("process.on('message', value => { if (value === 'shutdown') process.emit('SIGTERM'); });");
-  const child = spawn(process.execPath, ['--import', preload, 'src/main.js',
+  const child = spawn(process.execPath, ['--import', preload, 'src/main.ts',
     '--host', '127.0.0.1', '--port', String(udpPort), '--public-uri', `127.0.0.1:${udpPort}`,
     '--qwd-url=', '--no-pretty', '--metrics', '--metrics-host', '127.0.0.1', '--metrics-port', String(metricsPort)
   ], { cwd: root, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });

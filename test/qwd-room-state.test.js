@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { QwdTelemetry } from '../src/qwd/QwdTelemetry.js';
-import { RoomReservations } from '../src/qwd/RoomReservations.js';
-import { MigrationRosters } from '../src/qwd/MigrationRosters.js';
-import { PlayerStore } from '../src/domain/PlayerStore.js';
+import { QwdTelemetry } from '../src/qwd/QwdTelemetry.ts';
+import { RoomReservations } from '../src/qwd/RoomReservations.ts';
+import { MigrationRosters } from '../src/qwd/MigrationRosters.ts';
+import { PlayerStore } from '../src/domain/PlayerStore.ts';
 
 function telemetryFixture() {
   let now = 0;

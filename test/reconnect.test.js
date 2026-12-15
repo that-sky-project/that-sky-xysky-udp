@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { PlayerStore } from '../src/domain/PlayerStore.js';
-import { LevelStateStore } from '../src/domain/LevelStateStore.js';
-import { JoinService } from '../src/features/join/JoinService.js';
-import { TgcUuid } from '../src/protocol/types/TgcUuid.js';
+import { PlayerStore } from '../src/domain/PlayerStore.ts';
+import { LevelStateStore } from '../src/domain/LevelStateStore.ts';
+import { JoinService } from '../src/features/join/JoinService.ts';
+import { TgcUuid } from '../src/protocol/types/TgcUuid.ts';
 
 /**
  * Minimal session double: the join path only needs an id, a peer id, a state

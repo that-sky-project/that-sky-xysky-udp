@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { PacketIds } from '../src/protocol/PacketIds.js';
-import { GameMsgType } from '../src/protocol/packets/shared/GameMsgPacket.js';
+import { PacketIds } from '../src/protocol/PacketIds.ts';
+import { GameMsgType } from '../src/protocol/packets/shared/GameMsgPacket.ts';
 import {
   DEBUG_CHANNEL_NAMES,
   NOISY_PACKET_NAMES,
@@ -12,7 +12,7 @@ import {
   parseChannelSwitches,
   parsePacketSwitches,
   packetLogName
-} from '../src/observability/debugPackets.js';
+} from '../src/observability/debugPackets.ts';
 
 test('a GameMsg is named by its inner type, not by the outer envelope', () => {
   // The outer id is 14 for every GameMsg; only the inner type says what it is,

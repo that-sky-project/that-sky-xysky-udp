@@ -1,16 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
-import { GameMessageService } from '../src/features/gamemsg/GameMessageService.js'
-import { handleGameMsg } from '../src/connection/handlers/handleGameMsg.js'
-import { GameMsgType } from '../src/protocol/packets/shared/GameMsgPacket.js'
-import { PacketIds } from '../src/protocol/PacketIds.js'
-import { PacketCodec } from '../src/protocol/PacketCodec.js'
-import { RoomReservations } from '../src/qwd/RoomReservations.js'
-import { QWD_COMMANDS, dispatchQwdCommand } from '../src/runtime/QwdCommands.js'
-import { QwdTelemetry } from '../src/qwd/QwdTelemetry.js'
-import { createPlayerLifecycle } from '../src/runtime/playerLifecycle.js'
-import { RoomTick } from '../src/runtime/RoomTick.js'
+import { GameMessageService } from '../src/features/gamemsg/GameMessageService.ts'
+import { handleGameMsg } from '../src/connection/handlers/handleGameMsg.ts'
+import { GameMsgType } from '../src/protocol/packets/shared/GameMsgPacket.ts'
+import { PacketIds } from '../src/protocol/PacketIds.ts'
+import { PacketCodec } from '../src/protocol/PacketCodec.ts'
+import { RoomReservations } from '../src/qwd/RoomReservations.ts'
+import { QWD_COMMANDS, dispatchQwdCommand } from '../src/runtime/QwdCommands.ts'
+import { QwdTelemetry } from '../src/qwd/QwdTelemetry.ts'
+import { createPlayerLifecycle } from '../src/runtime/playerLifecycle.ts'
+import { RoomTick } from '../src/runtime/RoomTick.ts'
 
 const retiredTypes = [18, 19, 20, 21, 22, 24]
 const retiredCommands = ['seat.assign', 'seat.release', 'audience.snapshot', 'audience.reaction',
@@ -94,7 +94,7 @@ test('telemetry emits only ordinary player facts, never seat fields or seat call
 })
 
 test('composition has no retired feature dependencies and deleted modules stay absent', () => {
-  const composition = readFileSync(new URL('../src/runtime/composition.js', import.meta.url), 'utf8')
+  const composition = readFileSync(new URL('../src/runtime/composition.ts', import.meta.url), 'utf8')
   assert.doesNotMatch(composition, /audience|performance|liveBroadcast|seatOf/i)
   assert.match(composition, /const ROOM_CAPACITY = 8/)
   for (const path of ['src/features/audience/AudienceService.js', 'src/runtime/audiencePorts.js',

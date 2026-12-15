@@ -1,9 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { BinaryReader } from '../src/protocol/binary/BinaryReader.js'
-import { decodeNetRpcRecords, GIFT_CLASS_HASH } from '../src/protocol/packets/shared/netRpc/NetRpcCodec.js'
-import { createNetRpcRouter } from '../src/protocol/packets/shared/netRpc/NetRpcRouter.js'
-import { decodeGiftBody, GiftTypeFlag } from '../src/protocol/packets/shared/netRpc/handlers/giftHandler.js'
+import { BinaryReader } from '../src/protocol/binary/BinaryReader.ts'
+import { decodeNetRpcRecords, GIFT_CLASS_HASH } from '../src/protocol/packets/shared/netRpc/NetRpcCodec.ts'
+import { createNetRpcRouter } from '../src/protocol/packets/shared/netRpc/NetRpcRouter.ts'
+import { decodeGiftBody, GiftTypeFlag } from '../src/protocol/packets/shared/netRpc/handlers/giftHandler.ts'
 
 // Official captures (packetdump_20261030203945 / 20260913131425, GameMsg
 // type 2). The wire record layout is [slot u8][classHash u32 LE][flags u8]

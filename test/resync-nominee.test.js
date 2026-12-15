@@ -1,9 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { SnapshotResyncPacket } from '../src/protocol/packets/server/SnapshotResyncPacket.js'
-import { packetTypes } from '../src/protocol/PacketRegistry.js'
-import { PlayerSnapshotState } from '../src/features/gamemsg/PlayerSnapshotState.js'
-import { BinaryWriter } from '../src/protocol/binary/BinaryWriter.js'
+import { SnapshotResyncPacket } from '../src/protocol/packets/server/SnapshotResyncPacket.ts'
+import { packetTypes } from '../src/protocol/PacketRegistry.ts'
+import { PlayerSnapshotState } from '../src/features/gamemsg/PlayerSnapshotState.ts'
+import { BinaryWriter } from '../src/protocol/binary/BinaryWriter.ts'
 
 test('SnapshotResync (id 5) registers with zero payload', () => {
   const t = packetTypes.get(5)

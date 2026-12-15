@@ -1,14 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { PlayerStore } from '../src/domain/PlayerStore.js'
-import { LevelStateStore } from '../src/domain/LevelStateStore.js'
-import { GameMessageService } from '../src/features/gamemsg/GameMessageService.js'
-import { GameMsgType } from '../src/protocol/packets/shared/GameMsgPacket.js'
-import { PacketIds } from '../src/protocol/PacketIds.js'
-import { SnapshotReader } from '../src/protocol/snapshot/SnapshotReader.js'
-import { SnapshotWriter } from '../src/protocol/snapshot/SnapshotWriter.js'
-import { PLAYER_STATE_MAX_BYTES, SNAPSHOT_MAX_DATA_BYTES } from '../src/protocol/snapshot/constants.js'
-import { rpcTap } from '../src/features/rpc/RpcTap.js'
+import { PlayerStore } from '../src/domain/PlayerStore.ts'
+import { LevelStateStore } from '../src/domain/LevelStateStore.ts'
+import { GameMessageService } from '../src/features/gamemsg/GameMessageService.ts'
+import { GameMsgType } from '../src/protocol/packets/shared/GameMsgPacket.ts'
+import { PacketIds } from '../src/protocol/PacketIds.ts'
+import { SnapshotReader } from '../src/protocol/snapshot/SnapshotReader.ts'
+import { SnapshotWriter } from '../src/protocol/snapshot/SnapshotWriter.ts'
+import { PLAYER_STATE_MAX_BYTES, SNAPSHOT_MAX_DATA_BYTES } from '../src/protocol/snapshot/constants.ts'
+import { rpcTap } from '../src/features/rpc/RpcTap.ts'
 
 const logger = { warn () {}, info () {}, debug () {} }
 function fixture () {

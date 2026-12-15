@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMetrics } from '../src/observability/metrics.js';
-import { createMetricsServer } from '../src/observability/metricsServer.js';
+import { createMetrics } from '../src/observability/metrics.ts';
+import { createMetricsServer } from '../src/observability/metricsServer.ts';
 
 const logger = { info() {}, error() {} };
 

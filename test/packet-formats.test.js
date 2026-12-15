@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { KickPacket } from '../src/protocol/packets/shared/KickPacket.js';
-import { NetTimePongPacket } from '../src/protocol/packets/shared/NetTimePongPacket.js';
-import { BinaryWriter } from '../src/protocol/binary/BinaryWriter.js';
-import { BinaryReader } from '../src/protocol/binary/BinaryReader.js';
-import { PlayerStore } from '../src/domain/PlayerStore.js';
-import { LevelStateStore } from '../src/domain/LevelStateStore.js';
-import { JoinService } from '../src/features/join/JoinService.js';
+import { KickPacket } from '../src/protocol/packets/shared/KickPacket.ts';
+import { NetTimePongPacket } from '../src/protocol/packets/shared/NetTimePongPacket.ts';
+import { BinaryWriter } from '../src/protocol/binary/BinaryWriter.ts';
+import { BinaryReader } from '../src/protocol/binary/BinaryReader.ts';
+import { PlayerStore } from '../src/domain/PlayerStore.ts';
+import { LevelStateStore } from '../src/domain/LevelStateStore.ts';
+import { JoinService } from '../src/features/join/JoinService.ts';
 
 const logger = { info () {}, warn () {}, debug () {} };
 

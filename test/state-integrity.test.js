@@ -6,15 +6,15 @@ import {
   decodePlayerState,
   encodePlayerState,
   isPlayerStatePristine
-} from '../src/protocol/types/PlayerState.js';
-import { PlayerStateReplication } from '../src/features/gamemsg/PlayerStateReplication.js';
-import { PlayerSnapshotState } from '../src/features/gamemsg/PlayerSnapshotState.js';
-import { SnapshotReader } from '../src/protocol/snapshot/SnapshotReader.js';
-import { SnapshotWriter } from '../src/protocol/snapshot/SnapshotWriter.js';
-import { JoinService } from '../src/features/join/JoinService.js';
-import { PlayerStore } from '../src/domain/PlayerStore.js';
-import { LevelStateStore } from '../src/domain/LevelStateStore.js';
-import { createPlayerLifecycle } from '../src/runtime/playerLifecycle.js';
+} from '../src/protocol/types/PlayerState.ts';
+import { PlayerStateReplication } from '../src/features/gamemsg/PlayerStateReplication.ts';
+import { PlayerSnapshotState } from '../src/features/gamemsg/PlayerSnapshotState.ts';
+import { SnapshotReader } from '../src/protocol/snapshot/SnapshotReader.ts';
+import { SnapshotWriter } from '../src/protocol/snapshot/SnapshotWriter.ts';
+import { JoinService } from '../src/features/join/JoinService.ts';
+import { PlayerStore } from '../src/domain/PlayerStore.ts';
+import { LevelStateStore } from '../src/domain/LevelStateStore.ts';
+import { createPlayerLifecycle } from '../src/runtime/playerLifecycle.ts';
 
 const logger = { debug () {}, warn () {}, info () {} };
 

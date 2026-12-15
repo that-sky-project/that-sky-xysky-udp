@@ -1,14 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { PlayerStore } from '../src/domain/PlayerStore.js'
-import { LevelStateStore } from '../src/domain/LevelStateStore.js'
-import { LevelService } from '../src/features/level/LevelService.js'
-import { GameMessageService } from '../src/features/gamemsg/GameMessageService.js'
-import { GameMsgType } from '../src/protocol/packets/shared/GameMsgPacket.js'
-import { SnapshotReader } from '../src/protocol/snapshot/SnapshotReader.js'
-import { SnapshotWriter } from '../src/protocol/snapshot/SnapshotWriter.js'
-import { decodeNetLevelDataMsg, encodeNetLevelDataMsg } from '../src/protocol/types/NetLevelDataMsg.js'
+import { PlayerStore } from '../src/domain/PlayerStore.ts'
+import { LevelStateStore } from '../src/domain/LevelStateStore.ts'
+import { LevelService } from '../src/features/level/LevelService.ts'
+import { GameMessageService } from '../src/features/gamemsg/GameMessageService.ts'
+import { GameMsgType } from '../src/protocol/packets/shared/GameMsgPacket.ts'
+import { SnapshotReader } from '../src/protocol/snapshot/SnapshotReader.ts'
+import { SnapshotWriter } from '../src/protocol/snapshot/SnapshotWriter.ts'
+import { decodeNetLevelDataMsg, encodeNetLevelDataMsg } from '../src/protocol/types/NetLevelDataMsg.ts'
 
 const LEVEL = 2477345666
 
@@ -80,7 +80,7 @@ test('initial Elect waits for LevelUpdate and duplicate updates do not re-elect'
 
 test('a second joiner does not receive Elect before its LevelUpdate', async () => {
   const state = harness()
-  const { JoinService } = await import('../src/features/join/JoinService.js')
+  const { JoinService } = await import('../src/features/join/JoinService.ts')
   const joinerSession = session('s2')
   const joins = new JoinService({ players: state.players, levels: state.levels,
     broadcaster: { send () {}, broadcast () {} }, logger: { info () {}, warn () {}, debug () {} },

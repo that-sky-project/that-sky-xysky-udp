@@ -4,8 +4,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod/v4';
-import { loadConfig } from '../src/config/index.js';
-import { configSchema, debugFileSchema } from '../src/config/schema.js';
+import { loadConfig } from '../src/config/index.ts';
+import { configSchema, debugFileSchema } from '../src/config/schema.ts';
 
 const fixture = (t, config = '{}\n', debug) => {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'xysky-config-'));
@@ -28,7 +28,7 @@ test('default config is explicit, reusable, serializable and excludes runtime id
     maxPeers: 64, channels: 2, tickRate: 10, maxPacketBytes: 16384,
     badPacketLimit: 8, moveTimeoutMs: 20000, playerStateDecode: 'full'
   });
-  assert.deepEqual(config.qwd, { url: '' });
+  assert.deepEqual(config.qwd, { url: '', token: '' });
   assert.deepEqual(config.metrics, { enabled: false, host: '127.0.0.1', port: 9100 });
   assert.deepEqual(config.debug, { packets: new Set(), channels: new Set(), warnings: [] });
 });

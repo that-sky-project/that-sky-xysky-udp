@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { decodeNetRpcRecords } from '../src/protocol/packets/shared/netRpc/NetRpcCodec.js'
-import { createNetRpcRouter } from '../src/protocol/packets/shared/netRpc/NetRpcRouter.js'
+import { decodeNetRpcRecords } from '../src/protocol/packets/shared/netRpc/NetRpcCodec.ts'
+import { createNetRpcRouter } from '../src/protocol/packets/shared/netRpc/NetRpcRouter.ts'
 
 // Production live capture (2026-11-12, in-game): the client sends records
 // WITHOUT a slot byte — [classHash u32 LE][flags u8][bodyLen u16 LE][body].

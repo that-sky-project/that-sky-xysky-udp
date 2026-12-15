@@ -118,6 +118,12 @@
           "description": "QWD WebSocket URL (ws:// or wss://), without credentials or fragment. Empty string disables QWD and runs standalone. Paths and queries are allowed.",
           "default": "",
           "type": "string"
+        },
+        "token": {
+          "description": "Bearer token sent with the QWD upgrade. Required when the manager has http.apiToken set.",
+          "default": "",
+          "type": "string",
+          "maxLength": 512
         }
       },
       "additionalProperties": false
