@@ -145,11 +145,17 @@ const moveCommit = {
       }
       group.push(player)
     }
-    if (group.some(player => player.levelId !== group[0].levelId)) {
+    // An operator override carries the operator's own decision: affinity bonds
+    // and level composition are planner policy, and a manual move is not
+    // blocked by either. Automatic reasons still enforce both.
+    const manual = data.reason === 'manual'
+    if (!manual && group.some(player => player.levelId !== group[0].levelId)) {
       return fail(ErrorCode.STALE_PLAN, 'move group spans different levels')
     }
-    const bonded = bondedPeerConflict(group, context.players)
-    if (bonded) return fail(ErrorCode.CONFLICT, 'bonded peer not included in move', bonded)
+    if (!manual) {
+      const bonded = bondedPeerConflict(group, context.players)
+      if (bonded) return fail(ErrorCode.CONFLICT, 'bonded peer not included in move', bonded)
+    }
     const toRoomUuid = TgcUuid.isText(data.toRoomUuid) ? data.toRoomUuid : destinationUuid(data.toRoomId)
     if (!toRoomUuid) return fail(ErrorCode.BAD_REQUEST, 'invalid destination room uuid', { toRoomId: data.toRoomId })
     const target = { id: data.toRoomId, uuid: toRoomUuid,
