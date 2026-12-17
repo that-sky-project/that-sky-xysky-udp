@@ -1,6 +1,7 @@
 import { PacketIds } from '../../protocol/PacketIds.ts';
 import { ConnectionState } from '../../connection/states.ts';
 import { sendPacket } from '../broadcast/sendPacket.ts';
+import { MAX_MOVE_GROUP } from '@that-sky/qwd-protocol';
 
 const MOVE_HISTORY_LIMIT = 200;
 
@@ -41,7 +42,7 @@ export class MoveService {
     const rejected = (reason: any) => ({ accepted: false, moved: 0, reason,
       failedPlayerIds: group.map(player => player?.uuid?.toString?.()).filter(Boolean) });
     if (!group.length || !targetRoom) return rejected('empty_group');
-    if (group.length > 7) return rejected('move_group_too_large');
+    if (group.length > MAX_MOVE_GROUP) return rejected('move_group_too_large');
     if (new Set(group).size !== group.length) return rejected('duplicate_players');
     if (group.some(player => !player?.session?.isActive?.() || this.players.getBySession(player.session) !== player ||
       this.findPendingByPlayer(player.id, player.session.id))) return rejected('group_not_movable');

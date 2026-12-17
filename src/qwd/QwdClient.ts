@@ -2,6 +2,18 @@ import { randomUUID } from 'node:crypto'
 import { createRoomId } from '../domain/RoomId.ts'
 import { ErrorCode } from './errorCodes.ts'
 import { websocketImpl as productionWebsocketImpl, websocketImplWithToken } from './WebSocketAdapter.ts'
+import {
+  PROTOCOL_VERSION,
+  ROOM_CAPACITY,
+  ackFrame,
+  deltaFrame,
+  encodeFrame,
+  helloFrame,
+  notifyFrame,
+  parseManagerFrame,
+  pongFrame,
+  snapshotFrame
+} from '@that-sky/qwd-protocol'
 
 const OPEN = 1
 const QUEUE_LIMIT = 256
@@ -12,7 +24,7 @@ const MANAGER_SILENCE_LIMIT_MS = 20_000
 /**
  * Floor for `physicalPlayers` on one telemetry frame.
  *
- * A full frame lists the whole roster, so its player count is the floor. A delta
+ * A snapshot lists the whole roster, so its player count is the floor. A delta
  * only carries changed players, so its count says nothing about the roster size;
  * the caller's snapshot stays authoritative there.
  */
@@ -26,7 +38,25 @@ function currentRosterSize (client: any, players: any, delta: boolean, removed: 
   return size
 }
 
-export class QwdClient {  declare transport: any;
+/**
+ * Control-plane client for the QWD room manager (protocol v2).
+ *
+ * The node owns the truth about its room and pushes it as one ordered mirror
+ * stream per connection:
+ *
+ *   hello     room identity and advertised UDP endpoint, sent first
+ *   snapshot  full room state; replaces whatever the manager had
+ *   delta     contiguous change since the previous seq
+ *   notify    unsequenced hints (move results, ...
+ *   ack       result of one manager command id
+ *   pong      answer to the manager's ping
+ *
+ * The manager may send `command` (correlated, must be acked) and `ping`. A
+ * `room.resync` command forces a fresh snapshot; the node never patches a
+ * broken chain itself.
+ */
+export class QwdClient {
+  declare transport: any;
   declare url: any;
 
   declare onConnected: any;
@@ -59,6 +89,7 @@ export class QwdClient {  declare transport: any;
   declare droppedFrames: any;
   declare livenessTimer: any;
   declare backpressureLimitBytes: any;
+  declare lastPublishedRosterSize: any;
   constructor ({
     url,
     room,
@@ -87,6 +118,8 @@ export class QwdClient {  declare transport: any;
     this.room = room
     // Runtime owns this mutable identity. Configuration is never an id fallback.
     this.identity = identity
+    // Node id is stable across reconnects: it is how the manager recognises the
+    // same node returning and keeps its rooms.
     this.nodeId = randomUUID()
     this.logger = logger
     this.onCommand = onCommand
@@ -111,6 +144,7 @@ export class QwdClient {  declare transport: any;
     this.startedAt = 0
     this.everConnected = false
     this.offlineLogged = false
+    this.lastPublishedRosterSize = 0
   }
 
   start () {
@@ -120,7 +154,7 @@ export class QwdClient {  declare transport: any;
     this.startedAt = Date.now()
     try {
       const endpoint = new URL(this.url)
-      endpoint.searchParams.set('v', '1')
+      endpoint.searchParams.set('v', String(PROTOCOL_VERSION))
       endpoint.searchParams.set('node', this.nodeId)
       const transport = this.websocketImpl({
         url: endpoint.toString(),
@@ -151,11 +185,12 @@ export class QwdClient {  declare transport: any;
           }
           this.everConnected = true
           this.offlineLogged = false
-          this.publish('node.ready', { roomId: this.identity.id, ...this.occupancy(), timestamp: Date.now() })
+          // A fresh connection always starts with identity; the runtime hook
+          // answers with a full snapshot at the current wall clock.
           this.announceRoom()
+          this.onConnected?.()
           if (this.connected) {
             this.startLivenessWatch(endpoint.toString())
-            this.onConnected?.()
           }
         },
         message: (event: any) => {
@@ -231,13 +266,12 @@ export class QwdClient {  declare transport: any;
     transport.terminate()
   }
 
-  publish (event: any, data: any) {
-    // Protocol event envelope: { v: 1, event: { _tag, ...fields } }.
-    const envelope = { v: 1, event: { _tag: event, ...data } }
-    const message = JSON.stringify(envelope)
+  /** Send one frame built by the protocol package; returns false when it could not go now. */
+  emit (frame: any) {
+    const message = encodeFrame(frame)
     const online = this.connected && this.socket?.readyState === OPEN
     if (online && this.socket.bufferedAmount + Buffer.byteLength(message) > this.backpressureLimitBytes) {
-      this.logger.warn?.({ event }, 'QWD send rejected: backpressure')
+      this.logger.warn?.({ frame: frame._tag }, 'QWD send rejected: backpressure')
       return false
     }
     if (!online) {
@@ -245,27 +279,49 @@ export class QwdClient {  declare transport: any;
       const worthWarning = this.everConnected || (this.startedAt > 0 && at - this.startedAt >= 10_000)
       if (this.url && !this.stopped && worthWarning && at - this.lastOfflineWarnAt >= 30_000) {
         this.lastOfflineWarnAt = at
-        this.logger.warn?.({ roomId: this.identity.id, event, queued: this.queue.length }, 'qwd offline; frames are queued and the manager will be resynced on reconnect')
+        this.logger.warn?.({ roomId: this.identity.id, frame: frame._tag, queued: this.queue.length }, 'qwd offline; frames are queued and the manager will be resynced on reconnect')
       } else if (!this.everConnected && !this.offlineLogged) {
         this.offlineLogged = true
-        this.logger.debug?.({ roomId: this.identity.id, event }, 'waiting for the qwd connection')
+        this.logger.debug?.({ roomId: this.identity.id, frame: frame._tag }, 'waiting for the qwd connection')
       }
-      // Queue a deep copy of the serialized payload, not the caller's object: a
-      // caller that mutates its payload afterwards must not change a queued frame.
-      const entry = { event, data: (JSON.parse(message) as { event: any }).event }
-      if (event === 'room.telemetry') {
-        const index = this.queue.findIndex((entry: any) => entry.event === event)
-        if (index >= 0) { this.queue[index] = entry; return true }
-      }
-      if (this.queue.length >= QUEUE_LIMIT) {
-        this.droppedFrames++
-        if (this.droppedFrames === 1 || this.droppedFrames % 100 === 0) this.logger.warn?.({ dropped: this.droppedFrames, event }, 'qwd publish queue full; frame dropped')
-        return false
-      }
-      this.queue.push(entry)
+      return this.enqueue(JSON.parse(message), message)
+    }
+    return this.send(message, { frame: frame._tag })
+  }
+
+  /**
+   * Queue one frame for the next connection.
+   *
+   * The mirror is coalesced: a queued snapshot supersedes any earlier snapshot
+   * or delta, and a queued delta supersedes an earlier queued delta. Hints and
+   * acks keep their order up to the queue bound.
+   */
+  enqueue (frame: any, message: string) {
+    const entry = { frame, message }
+    if (frame._tag === 'snapshot') {
+      this.queue = this.queue.filter((item: any) => item.frame._tag !== 'snapshot' && item.frame._tag !== 'delta')
+      this.queue.unshift(entry)
       return true
     }
-    return this.send(message, { event })
+    if (frame._tag === 'delta') {
+      const index = this.queue.findIndex((item: any) => item.frame._tag === 'delta' || item.frame._tag === 'snapshot')
+      if (index >= 0) {
+        if (this.queue[index].frame._tag === 'snapshot') return true
+        this.queue[index] = entry
+        return true
+      }
+      // Keep the hello ahead of any mirror frame.
+      const helloIndex = this.queue.findIndex((item: any) => item.frame._tag === 'hello')
+      this.queue.splice(helloIndex + 1, 0, entry)
+      return true
+    }
+    if (this.queue.length >= QUEUE_LIMIT) {
+      this.droppedFrames++
+      if (this.droppedFrames === 1 || this.droppedFrames % 100 === 0) this.logger.warn?.({ dropped: this.droppedFrames, frame: frame._tag }, 'qwd publish queue full; frame dropped')
+      return false
+    }
+    this.queue.push(entry)
+    return true
   }
 
   send (message: any, fields: any, transport = this.transport, epoch = this.connectionEpoch) {
@@ -291,31 +347,60 @@ export class QwdClient {  declare transport: any;
     }
   }
 
-  publishTelemetry (players: any, seq = 0, framing: any = null) {
-    const delta = framing?.kind === 'delta'
-    const occupancy = this.occupancy()
-    const data: Record<string, any> = {
+  /**
+   * Publish a full mirror snapshot. Called on connect, after a resync request,
+   * and after a room id conflict regenerates identity.
+   */
+  publishSnapshot (players: any = null, seq: any = null) {
+    const roster = players ?? []
+    const state = this.snapshot?.() ?? {}
+    const physical = Math.max(currentRosterSize(this, roster, false, []), state.physicalPlayers ?? 0)
+    const version = seq ?? (state.version ?? 0)
+    return this.emit(snapshotFrame(version, {
       roomId: this.identity.id,
+      udpHost: this.room.publicHost,
+      udpPort: this.room.publicPort,
+      occupancy: {
+        capacity: ROOM_CAPACITY,
+        physicalPlayers: physical,
+        activePlayers: state.activePlayers ?? roster.length,
+        reservedSlots: state.reservedSlots ?? 0,
+        version
+      },
+      players: roster,
+      timestamp: Date.now()
+    }))
+  }
+
+  /**
+   * Publish one mirror delta on top of the last sequence.
+   *
+   * The frame is only valid when `baseSeq` names the snapshot the manager
+   * accepted, which is why the telemetry builder tracks its own baseline.
+   */
+  publishDelta (players: any, baseSeq: number, seq: number, removedPlayers: any = []) {
+    const state = this.snapshot?.() ?? {}
+    const physical = Math.max(currentRosterSize(this, players, true, removedPlayers), state.physicalPlayers ?? 0)
+    return this.emit(deltaFrame({
+      roomId: this.identity.id,
+      baseSeq,
       seq,
-      kind: delta ? 'delta' : 'full',
-      players,
-      timestamp: Date.now(),
-      ...occupancy,
-      // The roster in this frame is authoritative for the floor: a frame that
-      // claims fewer physical players than it lists is rejected by the manager,
-      // so physicalPlayers can never be below the payload's player count.
-      physicalPlayers: Math.max(occupancy.physicalPlayers, currentRosterSize(this, players, delta, framing?.removedPlayers))
-    }
-    if (delta) {
-      data.baseSeq = framing.baseSeq
-      data.removedPlayers = framing.removedPlayers ?? []
-    }
-    return this.publish('room.telemetry', { telemetry: data })
+      upsert: players,
+      remove: removedPlayers,
+      occupancy: {
+        capacity: ROOM_CAPACITY,
+        physicalPlayers: physical,
+        activePlayers: state.activePlayers ?? physical,
+        reservedSlots: state.reservedSlots ?? 0,
+        version: seq
+      },
+      timestamp: Date.now()
+    }))
   }
 
   occupancy () {
     const state: any = this.snapshot?.() ?? {}
-    const capacity = state.capacity ?? this.room.maxPeers ?? 8
+    const capacity = state.capacity ?? ROOM_CAPACITY
     const players = state.players ?? 0
     return { capacity, physicalPlayers: state.physicalPlayers ?? players,
       activePlayers: state.activePlayers ?? players, reservedSlots: state.reservedSlots ?? 0,
@@ -323,37 +408,46 @@ export class QwdClient {  declare transport: any;
   }
 
   announceRoom () {
-    const state = this.snapshot?.() ?? {}
-    return this.publish('room.created', {
+    return this.emit(helloFrame({
       roomId: this.identity.id,
       udpHost: this.room.publicHost,
-      udpPort: this.room.publicPort,
-      capacity: state.capacity ?? 8,
-      players: state.players ?? 0,
-      version: state.version ?? 1
-    })
+      udpPort: this.room.publicPort
+    }))
+  }
+
+  /** An unsequenced hint; it never affects the mirror baseline. */
+  publish (event: any, data: any) {
+    // Roster changes are not separate events in v2: they travel as a mirror
+    // delta/snapshot. The domain layer still emits them on its local bus, so
+    // they are accepted here and simply not forwarded as notices.
+    if (event === 'player.join' || event === 'player.leave') return true
+    return this.emit(notifyFrame({ _tag: event, ...data }))
+  }
+
+  /**
+   * Compatibility shim for the old telemetry builder: sends a snapshot when no
+   * framing is given, otherwise a delta on the given base sequence.
+   */
+  publishTelemetry (players: any, seq = 0, framing: any = null) {
+    if (framing?.kind === 'delta') {
+      return this.publishDelta(players, framing.baseSeq, seq, framing.removedPlayers ?? [])
+    }
+    return this.publishSnapshot(players, seq)
   }
 
   receiveCommand (data: any, transport: any, epoch: any) {
-    let command
-    try {
-      const parsed = JSON.parse(data.toString())
-      if (!parsed?.cmd) return
-      // Protocol command envelope: { v: 1, id, cmd: { _tag, ...fields } }.
-      // The handler receives the normalized { v, id, cmd, data } shape.
-      const cmd = parsed.cmd
-      if (typeof parsed !== 'object' || Array.isArray(parsed) || parsed.v !== 1 ||
-        typeof cmd !== 'object' || cmd === null || Array.isArray(cmd) ||
-        typeof cmd._tag !== 'string' || !cmd._tag.trim() ||
-        !Number.isSafeInteger(parsed.id) || parsed.id < 1) {
-        throw new Error('invalid QWD command envelope')
-      }
-      const { _tag, ...fields } = cmd
-      command = { v: parsed.v, id: parsed.id, cmd: _tag, data: fields }
-    } catch (error) {
-      this.logger.warn?.({ err: error }, 'invalid qwd command')
+    const parsedFrame = parseManagerFrame(data.toString())
+    if (!parsedFrame.ok) {
+      this.logger.warn?.({ reason: parsedFrame.message }, 'invalid qwd frame')
       return
     }
+    const frame = parsedFrame.frame
+    if (frame._tag === 'ping') {
+      this.sendFrame(pongFrame({ id: frame.id, echo: frame.at, nodeNow: Date.now() }))
+      return
+    }
+    const { _tag, ...fields } = frame.op
+    const command = { v: frame.v, id: frame.id, cmd: _tag, data: fields }
     if (this.queuedCommands >= QUEUE_LIMIT) {
       this.sendAck(command.id, ErrorCode.INTERNAL, { message: 'command queue full' }, this.socket, epoch)
       return
@@ -375,7 +469,11 @@ export class QwdClient {  declare transport: any;
             if (!this.isCurrent(transport, epoch)) return
             this.logger.warn?.({ previousRoomId: previousId, roomId: this.identity.id }, 'qwd room id conflict; regenerated room id')
             this.announceRoom()
+            this.onConnected?.()
             result = { code: ErrorCode.OK }
+          } else if (command.cmd === 'room.resync') {
+            // Forced resynchronisation: the runtime answers with a full snapshot.
+            result = await this.onCommand?.(command)
           } else result = await this.onCommand?.(command)
         } catch (error) {
           result = { code: ErrorCode.INTERNAL, data: { message: error?.message ?? String(error) } }
@@ -421,14 +519,24 @@ export class QwdClient {  declare transport: any;
 
   markAlive (now = Date.now()) { this.lastActivityAt = now }
 
-  sendAck (id: any, code: any, data: any, socket = this.socket, epoch = this.connectionEpoch) {
-    if (socket !== this.socket || !this.isCurrent(this.transport, epoch) || !Number.isSafeInteger(id) || id < 0) return false
-    const message = JSON.stringify({ v: 1, id, code, data })
+  sendFrame (frame: any, socket = this.socket, epoch = this.connectionEpoch) {
+    if (socket !== this.socket || !this.isCurrent(this.transport, epoch)) return false
+    const message = encodeFrame(frame)
     if (socket.bufferedAmount + Buffer.byteLength(message) > this.backpressureLimitBytes) {
-      this.logger.warn?.({ id }, 'QWD ACK rejected: backpressure')
+      this.logger.warn?.({ frame: frame._tag, id: frame.id }, 'QWD frame rejected: backpressure')
       this.dropTransport()
       return false
     }
-    return this.send(message, { id }, this.transport, epoch)
+    return this.send(message, { frame: frame._tag, id: frame.id }, this.transport, epoch)
+  }
+
+  sendAck (id: any, code: any, data: any, socket = this.socket, epoch = this.connectionEpoch) {
+    if (socket !== this.socket || !this.isCurrent(this.transport, epoch) || !Number.isSafeInteger(id) || id < 0) return false
+    return this.sendFrame(ackFrame({
+      id,
+      code,
+      ...(code === ErrorCode.OK || data?.message === undefined ? {} : { message: data.message }),
+      data
+    }), socket, epoch)
   }
 }

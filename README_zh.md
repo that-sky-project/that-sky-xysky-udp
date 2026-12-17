@@ -131,7 +131,8 @@ node src/main.js \
   --host 0.0.0.0 \
   --port 7777 \
   --public-uri 203.0.113.10:5413 \
-  --qwd-url wss://你的-qwd-地址
+  --qwd-url wss://你的-qwd-地址 \
+  --qwd-token 你的-api-token
 ```
 
 | 参数 | 说明 |
@@ -141,6 +142,7 @@ node src/main.js \
 | `--port <PORT>` | ENet UDP 端口，1–65535 |
 | `--public-uri <URI>` | 公告 `host:port` 或 `udp://host:port` |
 | `--qwd-url <URL>` | `ws://` / `wss://` 管理器 URL；`--qwd-url=` 切回独立模式 |
+| `--qwd-token <TOKEN>` | 升级握手携带的 Bearer token；管理器设置 `http.apiToken` 时必填 |
 | `--log-level <LEVEL>` | fatal / error / warn / info / debug / trace / silent |
 | `--pretty`, `--no-pretty` | 开启可读日志 / 输出结构化 JSON |
 | `--max-peers <COUNT>` | ENet 连接槽，1–4095 |

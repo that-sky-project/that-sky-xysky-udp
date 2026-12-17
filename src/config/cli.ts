@@ -25,6 +25,7 @@ export function createCli() {
     ['--port <PORT>', 'ENet UDP port (1-65535)'],
     ['--public-uri <URI>', 'Advertised host:port or udp://host:port'],
     ['--qwd-url <URL>', 'QWD ws:// or wss:// URL; empty string runs standalone'],
+    ['--qwd-token <TOKEN>', 'Bearer token sent with the QWD upgrade'],
     ['--log-level <LEVEL>', 'fatal | error | warn | info | debug | trace | silent'],
     ['--max-peers <COUNT>', 'ENet connection slots (1-4095; joined players capped at 8)'],
     ['--channels <COUNT>', 'ENet channel count (1-255)'],
@@ -85,6 +86,7 @@ export function parseCliArgs(argv: string[] = process.argv.slice(2)): ParsedCliA
     ['badPacketLimit', 'bad_packet_limit'], ['moveTimeoutMs', 'move_timeout_ms']
   ]) set('room', key, options[option] === undefined ? undefined : numericValue(options[option]));
   set('qwd', 'url', options.qwdUrl);
+  set('qwd', 'token', options.qwdToken);
   set('logging', 'level', options.logLevel);
   set('logging', 'pretty', options.pretty);
   set('metrics', 'enabled', options.metrics);

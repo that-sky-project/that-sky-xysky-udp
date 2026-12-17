@@ -145,7 +145,8 @@ node src/main.js \
   --host 0.0.0.0 \
   --port 7777 \
   --public-uri 203.0.113.10:5413 \
-  --qwd-url wss://your-qwd-host
+  --qwd-url wss://your-qwd-host \
+  --qwd-token your-api-token
 ```
 
 | Flag | Meaning |
@@ -155,6 +156,7 @@ node src/main.js \
 | `--port <PORT>` | ENet UDP port, 1-65535 |
 | `--public-uri <URI>` | Advertised `host:port` or `udp://host:port` |
 | `--qwd-url <URL>` | `ws://` / `wss://` manager URL; `--qwd-url=` runs standalone |
+| `--qwd-token <TOKEN>` | Bearer token sent with the QWD upgrade; required when the manager sets `http.apiToken` |
 | `--log-level <LEVEL>` | fatal / error / warn / info / debug / trace / silent |
 | `--pretty`, `--no-pretty` | Enable human-readable logs / structured JSON |
 | `--max-peers <COUNT>` | ENet connection slots, 1-4095 |

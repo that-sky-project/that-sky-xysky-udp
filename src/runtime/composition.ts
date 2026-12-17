@@ -24,8 +24,7 @@ import { RoomServer } from './RoomServer.ts'
 import { AuthorityElectionGate } from './AuthorityElectionCoordinator.ts'
 import { dispatchQwdCommand } from './QwdCommands.ts'
 import { createPlayerLifecycle } from './playerLifecycle.ts'
-
-const ROOM_CAPACITY = 8
+import { ROOM_CAPACITY } from '@that-sky/qwd-protocol'
 
 export function createRoomApplication ({ config, logger, metrics, onFatalError }: any) {
   const identity = new RoomIdentity()
@@ -45,10 +44,18 @@ export function createRoomApplication ({ config, logger, metrics, onFatalError }
 
   // QWD callbacks are deferred until start; all domain services are complete then.
   let qwd: any
-  const publish = (event: any, data: any) => qwd.publish(event, data)
+  const telemetry = new QwdTelemetry({ players, levels, publishTelemetry: (...args: any[]) => qwd.publishTelemetry(...args) })
+  // Local domain bus. Roster changes are not wire events in v2: they push a
+  // fresh mirror revision immediately, while everything else is a hint.
+  const publish = (event: any, data: any) => {
+    if (event === 'player.join' || event === 'player.leave') {
+      try { telemetry.pushNow() } catch {}
+      return
+    }
+    return qwd.publish(event, data)
+  }
   const reservations = new RoomReservations({ players, identity, publish })
   const migrationRosters = new MigrationRosters({ players, reservations, logger })
-  const telemetry = new QwdTelemetry({ players, levels, publishTelemetry: (...args: any[]) => qwd.publishTelemetry(...args) })
   const moveService = new MoveService({
     players, rooms, broadcaster, transport, levelService, logger,
     moveTimeoutMs: room.moveTimeoutMs,
@@ -114,7 +121,7 @@ export function createRoomApplication ({ config, logger, metrics, onFatalError }
       levels.roomId = roomId
     },
     onConnected: () => {
-      logger.info({ roomId: identity.id, players: players.size }, 'qwd connected; forcing full telemetry resync')
+      logger.info({ roomId: identity.id, players: players.size }, 'qwd connected; publishing full snapshot')
       telemetry.forceFull()
     },
     onTransportDropped: () => reservations.transportDropped()

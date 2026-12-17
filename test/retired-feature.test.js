@@ -69,7 +69,7 @@ test('core room.reserve remains idempotent and honors eight-player capacity plus
 })
 
 test('only core QWD allocation and move commands remain; retired commands cannot access context', () => {
-  assert.deepEqual([...QWD_COMMANDS.keys()], ['room.reserve', 'room.sync', 'move.prepare', 'move.renew', 'move.cancel', 'move.commit', 'player.redirect'])
+  assert.deepEqual([...QWD_COMMANDS.keys()], ['room.reserve', 'room.sync', 'room.resync', 'move.prepare', 'move.renew', 'move.cancel', 'move.commit', 'player.redirect'])
   const context = new Proxy({}, { get () { assert.fail('retired command accessed room state') } })
   for (const cmd of retiredCommands) assert.equal(dispatchQwdCommand({ cmd, data: {} }, context).code, 4000)
 })
@@ -96,7 +96,9 @@ test('telemetry emits only ordinary player facts, never seat fields or seat call
 test('composition has no retired feature dependencies and deleted modules stay absent', () => {
   const composition = readFileSync(new URL('../src/runtime/composition.ts', import.meta.url), 'utf8')
   assert.doesNotMatch(composition, /audience|performance|liveBroadcast|seatOf/i)
-  assert.match(composition, /const ROOM_CAPACITY = 8/)
+  // Room capacity comes from the shared protocol, never a local literal.
+  assert.match(composition, /import \{ ROOM_CAPACITY \} from '@that-sky\/qwd-protocol'/)
+  assert.match(composition, /new PlayerStore\(\{ maxPlayers: ROOM_CAPACITY \}\)/)
   for (const path of ['src/features/audience/AudienceService.js', 'src/runtime/audiencePorts.js',
     'src/protocol/AudienceCodec.js', 'src/protocol/types/Audience.js',
     'src/protocol/packets/client/AudienceRequests.js', 'src/protocol/packets/server/AudiencePackets.js',

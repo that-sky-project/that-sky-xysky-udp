@@ -75,9 +75,12 @@ function fixture (t, extra = {}) {
   const open = async (count = 1) => { await until(() => sockets.length >= count); sockets[count - 1].open(); return sockets[count - 1] }
   return { qwd, sockets, open }
 }
-// Protocol command envelope: { v: 1, id, cmd: { _tag, ...fields } }. Ids are
-// positive; zero is reserved so a node can never mistake a command for an ACK.
-const cmd = (socket, id, data = {}, command = 'room.test') => socket.message({ v: 1, id, cmd: { _tag: command, ...data } })
+// Protocol command frame (v2): { _tag: 'command', v: 2, id, op: { _tag, ...fields } }.
+// Ids are positive; zero is reserved. The operation must satisfy the shared
+// ManagerCommand schema, so tests use a real op (`room.resync`).
+const cmd = (socket, id, data = {}, command = 'room.resync') =>
+  socket.message({ _tag: 'command', v: 2, id, op: { _tag: command, roomId: 'r1', ...data } })
+const ping = (socket, id, at = Date.now()) => socket.message({ _tag: 'ping', v: 2, id, at })
 
 test('real RW owns reconnects, preserves endpoint policy, resyncs and disables its buffering', async t => {
   let connections = 0, drops = 0
@@ -88,14 +91,14 @@ test('real RW owns reconnects, preserves endpoint policy, resyncs and disables i
   assert.equal(sockets.length, 1)
   const endpoint = new URL(socket.url)
   assert.equal(endpoint.pathname, '/old/path')
-  assert.equal(endpoint.searchParams.get('v'), '1')
+  assert.equal(endpoint.searchParams.get('v'), '2')
   assert.equal(endpoint.searchParams.get('token'), 'x')
   assert.equal(endpoint.searchParams.get('node'), qwd.nodeId)
   assert.deepEqual(socket.options, { handshakeTimeout: 10_000, maxPayload: 512 * 1024 })
   assert.equal(qwd.queue.length, 0)
-  assert.deepEqual(socket.sent.map(m => m.event._tag), ['node.ready', 'room.created'])
-  assert.equal(socket.sent[1].event.roomId, '12345678')
-  assert.equal(socket.sent[1].event.udpPort, 1234)
+  assert.deepEqual(socket.sent.map(m => m._tag), ['hello'])
+  assert.equal(socket.sent[0].roomId, '12345678')
+  assert.equal(socket.sent[0].udpPort, 1234)
   assert.deepEqual(qwd.occupancy(), { capacity: 10, physicalPlayers: 3, activePlayers: 3, reservedSlots: 0, version: 2, load: 0.3 })
   const rw = qwd.socket, epoch = qwd.connectionEpoch
   socket.terminate()
@@ -105,7 +108,7 @@ test('real RW owns reconnects, preserves endpoint policy, resyncs and disables i
   assert.equal(qwd.socket, rw)
   assert(qwd.connectionEpoch >= epoch + 3, 'close, new native attempt and open invalidate command epochs')
   assert.equal(connections, 2); assert.equal(drops, 1)
-  assert.deepEqual(next.sent.map(m => m.event._tag), ['node.ready', 'room.created'])
+  assert.deepEqual(next.sent.map(m => m._tag), ['hello'])
   assert.equal(qwd.queue.length, 0)
 })
 
@@ -115,20 +118,20 @@ test('offline structured telemetry coalesces, snapshots caller data and queue ov
   const players = [{ playerId: 'first' }]
   assert.equal(qwd.publishTelemetry(players, 1), true)
   players[0].playerId = 'mutated'
-  assert.equal(qwd.queue[0].data.telemetry.players[0].playerId, 'first')
+  assert.equal(qwd.queue[0].frame.state.players[0].playerId, 'first')
+  // A queued snapshot already contains everything a delta on top of it would.
   qwd.publishTelemetry([{ playerId: 'second' }], 2, { kind: 'delta', baseSeq: 1, removedPlayers: ['first'] })
   assert.equal(qwd.queue.length, 1)
-  assert.equal(qwd.queue[0].event, 'room.telemetry')
-  assert.equal(qwd.queue[0].data.telemetry.seq, 2)
-  assert.equal(qwd.queue[0].data.telemetry.kind, 'delta')
-  for (let i = 0; i < 255; i++) assert.equal(qwd.publish('room.test', { i }), true)
-  assert.equal(qwd.publish('room.overflow', {}), false)
+  assert.equal(qwd.queue[0].frame._tag, 'snapshot')
+  assert.equal(qwd.queue[0].frame.seq, 1)
+  for (let i = 0; i < 255; i++) assert.equal(qwd.publish('node.draining', { i }), true)
+  assert.equal(qwd.publish('node.draining', {}), false)
   assert.equal(qwd.queue.length, 256)
   assert.equal(qwd.droppedFrames, 1)
   assert(warnings.some(([, message]) => message.includes('queue full')))
   qwd.publishTelemetry([], 3)
   assert.equal(qwd.queue.length, 256)
-  assert.equal(qwd.queue[0].data.telemetry.seq, 3)
+  assert.equal(qwd.queue[0].frame.seq, 3)
 })
 
 test('runtime solely writes conflict identity, updated identity drives telemetry, logging and announcement', async t => {
@@ -143,12 +146,15 @@ test('runtime solely writes conflict identity, updated identity drives telemetry
   assert.match(value, /^\d{8}$/)
   assert.equal(conflicts[0][1], '12345678')
   assert.equal(socket.sent.at(-1).id, 1, 'the conflict command is acknowledged by id')
-  assert.equal(socket.sent.at(-2).event.roomId, identity.id)
+  assert.equal(socket.sent.at(-1)._tag, 'ack')
+  assert.equal(socket.sent.at(-2)._tag, 'hello')
+  assert.equal(socket.sent.at(-2).roomId, identity.id)
   assert.equal(warnings.at(-1)[0].roomId, identity.id)
   cmd(socket, 1, {}, 'room.id_conflict'); await qwd.commandChain
   assert.equal(writes, 1, 'duplicate conflict does not regenerate twice')
   qwd.publishTelemetry([], 2)
-  assert.equal(socket.sent.at(-1).event.telemetry.roomId, identity.id)
+  assert.equal(socket.sent.at(-1)._tag, 'snapshot')
+  assert.equal(socket.sent.at(-1).state.roomId, identity.id)
 })
 
 test('client cannot mutate a readonly identity even during conflicts', async t => {
@@ -158,28 +164,42 @@ test('client cannot mutate a readonly identity even during conflicts', async t =
   cmd(socket, 1, {}, 'room.id_conflict'); await qwd.commandChain
   assert.equal(identity.id, '87654321')
   assert.equal(socket.sent.at(-1).code, 0)
-  assert.equal(socket.sent.at(-2).event.roomId, '87654321')
+  assert.equal(socket.sent.at(-2).roomId, '87654321')
 })
 
-test('duplicate ids cache, collisions reject and invalid envelopes never dispatch', async t => {
+test('answers a manager ping with a pong echoing the probe', async t => {
+  const { qwd, open } = fixture(t)
+  qwd.start(); const socket = await open()
+  const before = socket.sent.length
+  ping(socket, 7, 1700)
+  await until(() => socket.sent.length > before)
+  const pong = socket.sent.at(-1)
+  assert.equal(pong._tag, 'pong')
+  assert.equal(pong.id, 7)
+  assert.equal(pong.echo, 1700)
+  assert(Number.isSafeInteger(pong.nodeNow))
+})
+
+test('duplicate ids cache, collisions reject and invalid frames never dispatch', async t => {
   const calls = [], warnings = []
   const { qwd, open } = fixture(t, { onCommand: command => { calls.push(command.id); return { code: 0, data: { applied: true } } },
     logger: { ...log, warn: (...args) => warnings.push(args) } })
   qwd.start(); const socket = await open()
-  cmd(socket, 1); cmd(socket, 1); await qwd.commandChain
+  cmd(socket, 1, {}, 'room.resync'); cmd(socket, 1, {}, 'room.resync'); await qwd.commandChain
   assert.deepEqual(calls, [1])
   assert.equal(socket.sent.filter(m => m.id === 1).length, 2)
-  cmd(socket, 1, { different: true }); await qwd.commandChain
+  cmd(socket, 1, { roomId: 'r2' }); await qwd.commandChain
   assert.notEqual(socket.sent.at(-1).code, 0)
   for (const id of [-1, 0, 1.2, '1', null, Number.MAX_SAFE_INTEGER + 1]) cmd(socket, id)
-  // A command body must be a tagged object; a bare value is not a valid envelope.
-  for (const body of [null, 42, 'x', []]) socket.message({ v: 1, id: 2, cmd: body })
-  socket.message({ v: 2, id: 2, cmd: { _tag: 'room.test' } })
-  socket.message({ v: 1, id: 2, cmd: { noTag: true } })
+  // A command's operation must be a tagged object; a bare value is not valid.
+  for (const body of [null, 42, 'x', []]) socket.message({ _tag: 'command', v: 2, id: 2, op: body })
+  socket.message({ _tag: 'command', v: 2, id: 2, op: { noTag: true } })
+  socket.message({ _tag: 'command', v: 1, id: 2, op: { _tag: 'room.test' } })
   socket.message('{bad json')
+  socket.message({ _tag: 'unknown', v: 2 })
   await qwd.commandChain
   assert.deepEqual(calls, [1])
-  assert(warnings.length >= 11)
+  assert(warnings.length >= 13)
 })
 
 test('stale async completion and queued old commands cannot ACK/cache after same-RW reconnect', async t => {
@@ -199,7 +219,8 @@ test('stale async completion and queued old commands cannot ACK/cache after same
   resolveOld({ code: 999 }); await oldChain
   assert.deepEqual(calls, [1, 1])
   assert.equal(socket.sent.filter(m => m.id === 1).length, 0)
-  assert.deepEqual(next.sent.filter(m => m.id !== undefined), [{ v: 1, id: 1, code: 0 }])
+  const acks = next.sent.filter(m => m._tag === 'ack')
+  assert.deepEqual(acks, [{ _tag: 'ack', v: 2, id: 1, code: 0 }])
   assert.equal(qwd.commandResults.get(1).code, 0)
   assert.equal(qwd.queuedCommands, 0)
 })
@@ -233,7 +254,7 @@ test('native send throw and synchronous callback errors return false and hard te
     qwd.start(); const socket = await open()
     socket[kind] = kind === 'sendError' ? new Error('callback failure') : true
     socket.hangClose = true
-    assert.equal(qwd.publish('player.join', {}), false)
+    assert.equal(qwd.publish('node.draining', {}), false)
     assert.equal(socket.terminated, true)
     assert.equal(qwd.connected, false)
     qwd.stop()
@@ -244,7 +265,7 @@ test('async native callback failure drops epoch, late callbacks cannot kill repl
   const { qwd, open } = fixture(t)
   qwd.start(); const socket = await open()
   socket.asyncSend = true
-  assert.equal(qwd.publish('player.join', {}), true)
+  assert.equal(qwd.publish('node.draining', {}), true)
   const lateCallback = socket.pendingCallback
   lateCallback(new Error('late send failed'))
   assert(socket.terminated)
@@ -257,11 +278,11 @@ test('async native callback failure drops epoch, late callbacks cannot kill repl
 test('native rejection and byte-based backpressure preserve false result, ACK pressure terminates', async t => {
   const { qwd, open } = fixture(t)
   qwd.start(); const socket = await open()
-  const messageBytes = Buffer.byteLength(JSON.stringify({ v: 1, event: 'player.join', data: { text: '原' } }))
+  const messageBytes = Buffer.byteLength(JSON.stringify({ _tag: 'notify', v: 2, event: { _tag: 'node.draining', text: '原' } }))
   socket.bufferedAmount = qwd.backpressureLimitBytes - messageBytes
-  assert.equal(qwd.publish('player.join', { text: '原' }), true)
+  assert.equal(qwd.publish('node.draining', { text: '原' }), true)
   socket.bufferedAmount++
-  assert.equal(qwd.publish('player.join', { text: '原' }), false)
+  assert.equal(qwd.publish('node.draining', { text: '原' }), false)
   assert.equal(qwd.queue.length, 0)
   socket.bufferedAmount = qwd.backpressureLimitBytes
   assert.equal(qwd.sendAck(0, 0, {}), false)
@@ -388,7 +409,13 @@ async function client (onCommand = () => ({ code: 0 })) {
   await nextSocket(1)
   return { qwd, sockets, nextSocket }
 }
-const command = (socket, id, _tag = 'room.reserve', fields = {}) => socket.emit('message', Buffer.from(JSON.stringify({ v: 1, id, cmd: { _tag, ...fields } })))
+const command = (socket, id, _tag = 'room.reserve', fields = {}) =>
+  socket.emit('message', Buffer.from(JSON.stringify({
+    _tag: 'command',
+    v: 2,
+    id,
+    op: { _tag, roomId: 'r1', playerId: 'p1', expectedVersion: 1, ttlMs: 30_000, ...fields }
+  })))
 
 test('connection commands deduplicate, reject collisions, isolate queued old socket and ACK destination', async t => {
   const calls = []; const { qwd, sockets, nextSocket } = await client(c => { calls.push(c.id); return { code: 0 } })
@@ -396,7 +423,7 @@ test('connection commands deduplicate, reject collisions, isolate queued old soc
   const rw = qwd.socket
   command(sockets[0], 1); command(sockets[0], 1); await qwd.commandChain
   assert.deepEqual(calls, [1]); assert.equal(sockets[0].sent.filter(s => s.id === 1).length, 2)
-  command(sockets[0], 1, 'move.cancel'); await qwd.commandChain
+  command(sockets[0], 1, 'move.cancel', { moveId: 'm1', playerIds: ['p1'] }); await qwd.commandChain
   assert.notEqual(sockets[0].sent.at(-1).code, 0)
   command(sockets[0], 2); sockets[0].terminate(); await nextSocket(2)
   await new Promise(resolve => setImmediate(resolve)); assert.deepEqual(calls, [1])
@@ -409,8 +436,8 @@ test('extracted transport backpressure and ACK send failures close native socket
   const { qwd, sockets } = await client(); const socket = sockets[0]
   t.after(() => qwd.stop())
   socket.bufferedAmount = qwd.backpressureLimitBytes
-  assert.equal(qwd.publish('player.join', {}), false); assert.equal(qwd.queue.length, 0)
-  socket.bufferedAmount = 0; assert.equal(qwd.publish('room.telemetry', {}), true)
+  assert.equal(qwd.publish('node.draining', {}), false); assert.equal(qwd.queue.length, 0)
+  socket.bufferedAmount = 0; assert.equal(qwd.publish('node.draining', {}), true)
   socket.fail = true; assert.equal(qwd.sendAck(5, 0, {}), false); assert.equal(socket.terminated, true)
-  assert.equal(qwd.publish('player.join', {}), true); assert.equal(qwd.queue.length, 1)
+  assert.equal(qwd.publish('node.draining', {}), true); assert.equal(qwd.queue.length, 1)
 })

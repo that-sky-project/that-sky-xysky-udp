@@ -208,12 +208,21 @@ export class JoinService {
       mergeState: player.client.mergeState,
       moveResult: player.client.moveResult
     }, 'player joined');
-    if (player.client.moveResult) {
+    // The client fills the JoinGame tail uint32 with the level it is joining
+    // (`3526133726` in a normal join, equal to `levelId`). That is not a
+    // failed move, so only an unexpected value is worth a warning.
+    if (player.client.moveResult && player.client.moveResult !== player.levelId) {
       this.logger.warn?.({
         playerId: player.id,
         uuid: player.uuid.toString(),
+        moveResult: player.client.moveResult,
+        levelId: player.levelId
+      }, 'client joined with an unexpected move result');
+    } else if (player.client.moveResult) {
+      this.logger.debug?.({
+        playerId: player.id,
         moveResult: player.client.moveResult
-      }, 'client joined after a nonzero move result');
+      }, 'client joined carrying the destination level id');
     }
 
     return player;

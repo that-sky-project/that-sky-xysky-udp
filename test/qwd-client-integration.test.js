@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import http from 'node:http'
 import WebSocket, { WebSocketServer } from 'ws'
+import { commandFrame, encodeFrame, pingFrame } from '@that-sky/qwd-protocol'
 import { QwdClient } from '../src/qwd/QwdClient.ts'
 import { createWebSocketImpl } from '../src/qwd/WebSocketAdapter.ts'
 
@@ -43,19 +44,28 @@ test('loopback ws proves real ping/pong, server-drop reconnect, full resync, ACK
     socket.on('ping', () => pings++)
   })
   const { qwd, native } = client(t, `ws://127.0.0.1:${wss.address().port}/ignored?token=keep`, {
-    onConnected: () => connected++, onTransportDropped: () => dropped++, onCommand: () => ({ code: 0, data: { applied: true } })
+    onConnected: () => { connected++; qwd.publishSnapshot([], 1) },
+    onTransportDropped: () => dropped++,
+    onCommand: () => ({ code: 0, data: { applied: true } })
   })
   qwd.start(); qwd.start()
-  await until(() => connected === 1 && messages.length >= 2)
+  await until(() => connected === 1 && messages.length >= 1)
   assert.equal(native.length, 1)
-  assert.match(paths[0], /^\/ignored\?token=keep&v=1&node=/)
+  assert.match(paths[0], /^\/ignored\?token=keep&v=2&node=/)
   const rw = qwd.socket
   qwd.lastActivityAt = 0
   qwd.transport.ping()
   await until(() => pings === 1 && qwd.lastActivityAt > 0)
-  peers[0].send(JSON.stringify({ v: 1, id: 1, cmd: { _tag: 'room.test' } }))
-  await until(() => messages.some(row => row.data.id === 1))
-  assert.equal(messages.find(row => row.data.id === 1).data.code, 0)
+  // v2 manager command frame from the shared protocol; the node answers with
+  // an ack of the same id.
+  peers[0].send(encodeFrame(commandFrame(1, { _tag: 'room.resync', roomId: 'r1', reason: 'sequence_gap' })))
+  await until(() => messages.some(row => row.data._tag === 'ack' && row.data.id === 1))
+  assert.equal(messages.find(row => row.data._tag === 'ack' && row.data.id === 1).data.code, 0)
+  // A manager ping is answered with a pong that echoes the probe.
+  peers[0].send(encodeFrame(pingFrame({ id: 9, at: 1234 })))
+  await until(() => messages.some(row => row.data._tag === 'pong' && row.data.id === 9))
+  const pong = messages.find(row => row.data._tag === 'pong' && row.data.id === 9).data
+  assert.equal(pong.echo, 1234)
   const epoch = qwd.connectionEpoch
   peers[0].terminate()
   await until(() => dropped === 1)
@@ -65,7 +75,11 @@ test('loopback ws proves real ping/pong, server-drop reconnect, full resync, ACK
   assert.equal(qwd.socket, rw)
   assert(qwd.connectionEpoch > epoch)
   assert.equal(qwd.queue.length, 0)
-  assert.deepEqual(messages.filter(row => row.peer === peers[1]).map(row => row.data.event._tag), ['node.ready', 'room.created'])
+  // A new connection starts with identity, then a full snapshot.
+  assert.deepEqual(
+    messages.filter(row => row.peer === peers[1]).map(row => row.data._tag),
+    ['hello', 'snapshot']
+  )
   const closed = once(native[1], 'close')
   const stopping = qwd.stop()
   assert.equal(qwd.stop(), stopping)

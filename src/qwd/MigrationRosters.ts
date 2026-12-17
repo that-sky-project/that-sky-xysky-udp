@@ -1,4 +1,5 @@
 import { AdmissionError, ProtocolError } from '../errors.ts'
+import { MAX_MOVE_GROUP } from '@that-sky/qwd-protocol'
 export const MIGRATION_ROSTER_TTL_MS = 15_000
 
 export class MigrationRosters {
@@ -19,7 +20,7 @@ export class MigrationRosters {
     if (!Array.isArray(payload.move?.players) || payload.move.players.length === 0) return undefined
     const ownUuid = payload.uuid?.toString?.()
     const wireUuids = payload.move.players.map((uuid: any) => uuid?.toString?.())
-    if (!ownUuid || wireUuids.some((uuid: any) => !uuid) || new Set(wireUuids).size !== wireUuids.length || wireUuids.length > 7) {
+    if (!ownUuid || wireUuids.some((uuid: any) => !uuid) || new Set(wireUuids).size !== wireUuids.length || wireUuids.length > MAX_MOVE_GROUP) {
       throw new ProtocolError('invalid migration roster')
     }
     const reservationId = this.reservations.findByPlayer(ownUuid)

@@ -1,5 +1,6 @@
 import { ErrorCode, fail, ok } from '../qwd/errorCodes.ts'
 import { ALLOCATION_RESERVATION_TTL_MS } from '../qwd/RoomReservations.ts'
+import { MAX_MOVE_GROUP } from '@that-sky/qwd-protocol'
 import { TgcUuid } from '../protocol/types/TgcUuid.ts'
 import { destinationUuid } from './destinationUuid.ts'
 
@@ -68,7 +69,7 @@ const movePrepare = {
   validate (data: any, context: any) {
     const invalid = reservationValidation(data, context)
     if (invalid) return invalid
-    if (!String(data?.moveId ?? '') || !Array.isArray(data?.playerIds) || !data.playerIds.length || data.playerIds.length > 7 ||
+    if (!String(data?.moveId ?? '') || !Array.isArray(data?.playerIds) || !data.playerIds.length || data.playerIds.length > MAX_MOVE_GROUP ||
       data.playerIds.some((id: any) => !String(id ?? '')) || new Set(data.playerIds.map(String)).size !== data.playerIds.length ||
       (data.expectedVersion !== undefined && (!Number.isInteger(data.expectedVersion) || data.expectedVersion < 0))) {
       return fail(ErrorCode.BAD_REQUEST, 'invalid move prepare')
@@ -118,7 +119,7 @@ const moveCommit = {
     const ids = data?.playerIds ?? (data?.playerId ? [data.playerId] : [])
     if (!roomMatches(data, context) || !validToken(data) || typeof data?.udpHost !== 'string' || !data.udpHost ||
       !Number.isInteger(data.udpPort) || data.udpPort < 1 || data.udpPort > 65535 ||
-      !Array.isArray(ids) || !ids.length || ids.length > 7 || new Set(ids.map(String)).size !== ids.length) {
+      !Array.isArray(ids) || !ids.length || ids.length > MAX_MOVE_GROUP || new Set(ids.map(String)).size !== ids.length) {
       return fail(ErrorCode.BAD_REQUEST, 'invalid move destination or group')
     }
     if (data.expiresAt !== undefined && (!Number.isSafeInteger(data.expiresAt) || data.expiresAt <= Date.now())) {
@@ -180,8 +181,19 @@ const roomSync = {
   validate (data: any, context: any) { if (!roomMatches(data, context)) return fail(ErrorCode.BAD_REQUEST, 'room identity conflicts') },
   handle (command: any, context: any) { context.telemetry.forceFull(); return ok(facts(context)) }
 }
+
+/**
+ * Forced resynchronisation after the manager detected a broken mirror chain.
+ *
+ * The node answers by emitting a fresh snapshot on its own sequence; the ack
+ * only confirms the request was taken.
+ */
+const roomResync = {
+  validate (data: any, context: any) { if (!roomMatches(data, context)) return fail(ErrorCode.BAD_REQUEST, 'room identity conflicts') },
+  handle (command: any, context: any) { context.telemetry.forceFull(); return ok(facts(context)) }
+}
 export const QWD_COMMANDS = new Map(Object.entries({
-  'room.reserve': roomReserve, 'room.sync': roomSync,
+  'room.reserve': roomReserve, 'room.sync': roomSync, 'room.resync': roomResync,
   'move.prepare': movePrepare, 'move.renew': movePrepare, 'move.cancel': moveCancel,
   'move.commit': moveCommit, 'player.redirect': moveCommit
 }))

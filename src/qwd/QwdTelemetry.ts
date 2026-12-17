@@ -1,7 +1,16 @@
+import { PlayerStatus } from '@that-sky/qwd-protocol'
+
 export const TELEMETRY_INTERVAL_MS = 1_000
 export const TELEMETRY_FULL_RESYNC_FRAMES = 30
 export const TELEMETRY_FULL_RESYNC_MS = 10_000
 export const TELEMETRY_PLAYER_KEEPALIVE_MS = 2_000
+
+/**
+ * Every active player in the room is reported as `ACTIVE`: a MOVING player is
+ * still physically in the room until the move lands; the status field exists so
+ * the manager can tell a transitional observation from a settled one.
+ */
+const ACTIVE_STATUS: PlayerStatus = 'ACTIVE'
 
 export class QwdTelemetry {
 
@@ -38,6 +47,17 @@ export class QwdTelemetry {
     this.publish()
   }
 
+  /**
+   * Push the next mirror revision now, ignoring the periodic interval.
+   *
+   * Joins and leaves should reach the manager within a frame, not on the next
+   * tick; the interval stays as the coalescing floor for everything else.
+   */
+  pushNow () {
+    this.lastPublishedAt = -Infinity
+    return this.publish()
+  }
+
   publish () {
     const now = this.now()
     if (now - this.lastPublishedAt < TELEMETRY_INTERVAL_MS) return false
@@ -50,11 +70,15 @@ export class QwdTelemetry {
     const players = active.map((player: any) => {
       const fields = player.playerDelta.decodedState?.fields
       const playerId = player.uuid.toString()
+      const sessionId = player.session?.id
       return {
         playerId,
-        sessionId: player.session?.id,
+        // The wire schema (protocol SessionId) is a non-empty string; the local
+        // session counter is numeric, so it must be stringified here or the
+        // manager rejects the whole snapshot/delta as invalid.
+        sessionId: sessionId === undefined || sessionId === null ? undefined : String(sessionId),
         lvSeq: player.lvSeq,
-        status: 'ACTIVE',
+        status: ACTIVE_STATUS,
         levelId: player.levelId,
         position: fields?.position ? [...fields.position] : undefined,
         velocity: fields?.move?.velocity ? Math.hypot(...fields.move.velocity) : undefined,
