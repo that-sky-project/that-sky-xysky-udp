@@ -1,6 +1,9 @@
 export const RESERVATION_TTL_MS = 35_000
 export const ALLOCATION_RESERVATION_TTL_MS = 30_000
-export const DROPPED_TRANSPORT_RESERVATION_TTL_MS = 15_000
+/** Allocation reservations kept alive after the QWD transport drops. */
+export const DROPPED_TRANSPORT_RESERVATION_TTL_MS = 5_000
+/** Move reservations kept alive after the QWD transport drops. */
+export const DROPPED_TRANSPORT_MOVE_RESERVATION_TTL_MS = 8_000
 
 export class RoomReservations {
 
@@ -21,7 +24,16 @@ export class RoomReservations {
 
   reservedSlots () {
     let total = 0
-    for (const reservation of this.#reservations.values()) total += reservation.playerIds.size - reservation.joined.size
+    for (const reservation of this.#reservations.values()) {
+      for (const playerId of reservation.playerIds) {
+        if (reservation.joined.has(playerId)) continue
+        // A reservation is consumed when the player joins. During the tiny
+        // window between `players.add` and `consume`, do not report the same
+        // seat both physically and reserved, or telemetry exceeds capacity.
+        if (this.players.getByUuid?.(playerId)) continue
+        total += 1
+      }
+    }
     return total
   }
 
@@ -42,9 +54,9 @@ export class RoomReservations {
     }
   }
 
-  create (id: any, playerIds: any, ttlMs = RESERVATION_TTL_MS, { reservationToken, internal = false }: any = {}) {
+  create (id: any, playerIds: any, ttlMs = RESERVATION_TTL_MS, { reservationToken, internal = false, kind }: any = {}) {
     const reservation = { playerIds: new Set(playerIds.map(String)), joined: new Set(),
-      expiresAt: this.now() + ttlMs, reservationToken, internal }
+      expiresAt: this.now() + ttlMs, reservationToken, internal, kind }
     this.#reservations.set(id, reservation)
     return reservation
   }
@@ -62,8 +74,13 @@ export class RoomReservations {
   cancel (id: any) { return this.#reservations.delete(id) }
 
   transportDropped () {
-    const deadline = this.now() + DROPPED_TRANSPORT_RESERVATION_TTL_MS
-    for (const reservation of this.#reservations.values()) reservation.expiresAt = Math.min(reservation.expiresAt, deadline)
+    const now = this.now()
+    for (const reservation of this.#reservations.values()) {
+      const ttl = reservation.kind === 'move'
+        ? DROPPED_TRANSPORT_MOVE_RESERVATION_TTL_MS
+        : DROPPED_TRANSPORT_RESERVATION_TTL_MS
+      reservation.expiresAt = Math.min(reservation.expiresAt, now + ttl)
+    }
   }
 
   expire (now = this.now()) {

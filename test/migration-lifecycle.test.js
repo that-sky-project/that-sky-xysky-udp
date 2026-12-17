@@ -152,14 +152,27 @@ test('all-member move preflight refuses silent subset dragging and negative send
   assert.equal(f.moves.listPending().length, 0); assert.equal(a.session.state, ConnectionState.ACTIVE)
 })
 
-test('source success ACK keeps cleanup deadline; disconnectNow finalizes domain exactly once', () => {
+test('source success ACK keeps cleanup deadline; timeout recovers the session without kicking it', () => {
   const f = fixture(); const a = f.join('a'); const b = f.join('b')
+  // QWD transaction result is reported to the manager; timeout must revert a
+  // MOVING source back to ACTIVE with CancelMove instead of kicking the client.
+  const reports = []
+  f.moves.onMoveResult = (move, accepted) => reports.push({ move, accepted })
   assert.equal(f.moves.movePlayersAtomic([a], f.target, { moveId: 'tx' }).accepted, true)
+  assert.equal(a.session.state, ConnectionState.MOVING)
   f.moves.handleMoveResult(a.session, { result: 0 }); f.moves.handleMoveResult(a.session, { result: 0 })
   assert.equal(f.moves.listPending().length, 1)
+  assert.equal(reports.length, 1); assert.equal(reports[0].accepted, true)
   f.moves.expireStuckMoves(Date.now() + 20_001)
-  assert.equal(f.players.size, 1); assert.equal(f.sessions.get(a.session.peerId), undefined)
+  assert.equal(f.players.size, 2, 'both players stay connected after a stuck move timeout')
+  assert.equal(a.session.state, ConnectionState.ACTIVE)
+  assert.equal(f.reservations.findByPlayer('a'), undefined)
+  assert.ok(f.sent.some(entry => entry.session === a.session && entry.packet.id === PacketIds.CancelMove))
+  assert.equal(f.disconnected.length, 0, 'timeout recovery must not disconnect the client')
+  assert.equal(reports.length, 2); assert.equal(reports[1].accepted, false)
+  assert.equal(reports[1].move.recovery, 'timeout')
   assert.equal(f.players.getByUuid('b'), b)
+  // Explicit finalization still cleans the domain exactly once.
   f.lifecycle.finalizeSession(a.session, 'duplicate', { disconnect: 'now' })
   assert.equal(f.events.filter(entry => entry.event === 'player.leave').length, 1)
   assert.equal(f.left.length, 1); assert.equal(f.moves.listPending().length, 0)

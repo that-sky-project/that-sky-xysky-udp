@@ -67,7 +67,7 @@ export function createRoomApplication ({ config, logger, metrics, onFatalError }
         phase: 'source_ack', accepted,
         movedPlayerIds: accepted ? [move.playerUuid] : [],
         failedPlayerIds: accepted ? [] : [move.playerUuid],
-        ...(accepted ? {} : { reason: `client_move_result_${move.result}`.slice(0, 128) })
+        ...(accepted ? {} : { reason: (move.recovery === 'timeout' ? 'move_timeout' : `client_move_result_${move.result}`).slice(0, 128) })
       })
     }
   })

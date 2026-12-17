@@ -126,7 +126,12 @@ export class MoveService {
       }
     }
     this.recordHistory(matched.moveId, updated);
-    this.onMoveResult?.({ ...updated, phase: 'source_ack' }, result === 0);
+    // A timeout-recovered transaction was already reported as failed; a late
+    // success ACK only updates history and must not look like a late failure
+    // for a move the manager already settled.
+    if (!(matched.recovery === 'timeout' && updated.status === 'acknowledged')) {
+      this.onMoveResult?.({ ...updated, phase: 'source_ack' }, result === 0);
+    }
     this.logger.debug({ playerId: player.id, sessionId: session.id, result }, 'received source move result');
   }
 
@@ -138,19 +143,49 @@ export class MoveService {
       const player = candidate?.session.id === move.sessionId && candidate.uuid.toString() === move.playerUuid ? candidate : undefined;
       this.pendingMoves.delete(move.moveId);
       this.recordHistory(move.moveId, { ...move, status: 'aborted', abortReason: 'move_timeout', abortedAt: now });
-      if (player) {
-        if (!move.transactionId && move.status === 'pending') {
-          try {
-            this.send(player.session, { id: PacketIds.CancelMove, payload: { reason: 2 } });
-            player.session.transition(ConnectionState.ACTIVE);
-            this.levelService?.rebalanceAuthority(player.levelId);
-            this.onSessionActive?.(player.session, player);
-          } catch { this.finalizeSource(player, 'move_timeout'); }
-        } else this.finalizeSource(player, 'move_timeout');
-      }
+      if (player) this.recoverStuckPlayer(player, move);
       expired++;
     }
     return expired;
+  }
+
+  /**
+   * Recover a session whose move timed out.
+   *
+   * A timeout means the destination never admitted the player; it does not mean
+   * the client is broken. Kick the client out only when it cannot be returned
+   * to the room (wrong state or the recovery packet cannot be queued).
+   *
+   * A QWD-initiated move (`transactionId` set) is also recorded and reported as
+   * failed so the manager can settle the transaction and cancel its reservation.
+   */
+  recoverStuckPlayer(player: any, move: any) {
+    const session = player.session;
+    const canRecover = session?.state === ConnectionState.MOVING;
+    if (canRecover) {
+      try {
+        this.send(session, { id: PacketIds.CancelMove, payload: { reason: 2 } });
+        session.transition(ConnectionState.ACTIVE);
+        this.levelService?.rebalanceAuthority(player.levelId);
+        // Roster ids may have changed while this session was MOVING.
+        this.onSessionActive?.(session, player);
+      } catch (error) {
+        this.logger?.warn?.({ err: error, playerId: player.id, sessionId: session.id }, 'stuck move recovery failed; disconnecting source');
+        this.finalizeSource(player, 'move_timeout');
+      }
+    } else if (session && session.state !== ConnectionState.ACTIVE) {
+      this.finalizeSource(player, 'move_timeout');
+    }
+    if (move?.transactionId) {
+      this.onMoveResult?.({
+        ...move,
+        status: 'failed',
+        result: 1,
+        failed: true,
+        recovery: 'timeout',
+        acknowledgedAt: Date.now()
+      }, false);
+    }
   }
 
   finalizeSource(player: any, reason: any) {

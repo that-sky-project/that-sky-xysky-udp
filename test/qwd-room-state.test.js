@@ -70,15 +70,18 @@ test('reservations enforce capacity accounting, completion and expiry ownership'
   assert.equal(f.events[1].event, 'reservation.expired');
 });
 
-test('transport loss caps reservation lifetime; renew and cancel use explicit store APIs', () => {
+test('transport loss caps reservation lifetime; move reservations keep enough time for source recovery', () => {
   const f = reservationFixture();
-  f.reservations.create('move', ['a'], 100_000);
+  f.reservations.create('allocation', ['a'], 100_000, { kind: 'allocation' });
   f.reservations.transportDropped();
-  assert.equal(f.reservations.get('move').expiresAt, 15_000);
-  f.reservations.renew('move', 200);
-  assert.equal(f.reservations.get('move').expiresAt, 200);
+  assert.equal(f.reservations.get('allocation').expiresAt, 5_000);
+  f.reservations.create('move', ['b'], 100_000, { kind: 'move' });
+  f.reservations.transportDropped();
+  assert.equal(f.reservations.get('move').expiresAt, 8_000);
+  f.reservations.renew('allocation', 200);
+  assert.equal(f.reservations.get('allocation').expiresAt, 200);
   f.reservations.cancel('move');
-  assert.equal(f.reservations.size, 0);
+  assert.equal(f.reservations.size, 1);
 });
 
 test('migration rosters reserve unique IDs and release them on expiry and shutdown', () => {

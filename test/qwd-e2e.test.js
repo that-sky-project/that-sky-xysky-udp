@@ -81,10 +81,13 @@ const startManager = async (port) => {
   try {
     await until(() => spawnError !== undefined || output.includes('listening on'), 'manager listen')
   } catch (error) {
-    if (spawnError) throw new Error(`failed to start QWD manager: ${spawnError.message}`)
+    child.kill()
     throw error
   }
-  if (spawnError) throw new Error(`failed to start QWD manager: ${spawnError.message}`)
+  if (spawnError) {
+    child.kill()
+    throw new Error(`failed to start QWD manager: ${spawnError.message}`)
+  }
   return {
     output: () => output,
     stop: () =>

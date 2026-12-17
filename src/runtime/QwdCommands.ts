@@ -20,12 +20,18 @@ const liveBondEntries = (player: any, players: any) => (player.lastAffinity?.res
 const bondedPeerConflict = (group: any, players: any) => {
   const moving = new Set(group.map((player: any) => player.uuid.toString()))
   const physical = players.list()
+  const levelOfUuid = new Map<string, number>()
+  for (const player of physical) levelOfUuid.set(player.uuid.toString(), player.levelId)
   for (const player of physical) {
     const playerId = player.uuid.toString()
     for (const entry of liveBondEntries(player, players)) {
       // Either direction establishes the same hard component. If exactly one
-      // endpoint is selected, the source would split a live bond.
+      // endpoint is selected, the source would split a live bond. A bond only
+      // applies between players on the same level: a stale cross-level
+      // affinity ("hand-holding" before a map change) must not block.
       if (moving.has(playerId) === moving.has(entry.uuid)) continue
+      const peerLevel = levelOfUuid.get(entry.uuid)
+      if (peerLevel !== undefined && player.levelId !== peerLevel) continue
       return moving.has(playerId)
         ? { playerId, bondedPeerId: entry.uuid }
         : { playerId: entry.uuid, bondedPeerId: playerId }
@@ -60,7 +66,7 @@ const roomReserve = {
     if (!context.reservations.hasCapacity(1)) return fail(ErrorCode.NO_CAPACITY, 'room capacity reserved', facts(context))
     const reservationId = data.moveId ? String(data.moveId) : `allocation-${playerId}-${Date.now()}`
     if (context.reservations.get(reservationId)) return fail(ErrorCode.CONFLICT, 'reservation identity conflicts')
-    context.reservations.create(reservationId, [playerId], data.ttlMs ?? ALLOCATION_RESERVATION_TTL_MS, data)
+    context.reservations.create(reservationId, [playerId], data.ttlMs ?? ALLOCATION_RESERVATION_TTL_MS, { ...data, kind: 'allocation' })
     return ack(context, reservationId, { slots: 1, moveId: data.moveId })
   }
 }
@@ -93,7 +99,7 @@ const movePrepare = {
     if (data.expectedVersion !== undefined && context.telemetry.version - data.expectedVersion > 3) {
       return fail(ErrorCode.STALE_PLAN, 'room state advanced past the plan', { expectedVersion: data.expectedVersion, currentVersion: context.telemetry.version, ...facts(context) })
     }
-    context.reservations.create(moveId, playerIds, data.ttlMs, data)
+    context.reservations.create(moveId, playerIds, data.ttlMs, { ...data, kind: 'move' })
     return ack(context, moveId, { moveId, slots: playerIds.length })
   }
 }
