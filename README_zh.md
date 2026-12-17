@@ -194,7 +194,7 @@ YAML 编辑器可使用 `# yaml-language-server: $schema=./config.schema.json` �
 | `room.tick_rate` | `10` | `--tick-rate`：1–1000 |
 | `room.max_packet_bytes` | `16384` | `--max-packet-bytes`：1–33554432 |
 | `room.bad_packet_limit` | `8` | `--bad-packet-limit`：1–1000000 |
-| `room.move_timeout_ms` | `20000` | `--move-timeout-ms`：1–2147483647 |
+| `room.move_timeout_ms` | `10000` | `--move-timeout-ms`：1–2147483647 |
 | `room.player_state_decode` | `full` | `--player-state-decode`：full/basic |
 | `qwd.url` | `""` | `--qwd-url`：空字符串、ws:// 或 wss:// |
 | `qwd.token` | `""` | 升级握手携带的 Bearer token；管理器设置 `http.apiToken` 时必填 |

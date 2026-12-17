@@ -18,7 +18,7 @@ export class MoveService {
   declare broadcaster: any;
   declare pendingMoves: any;
   declare onSessionActive: any;
-  constructor({ players, rooms, broadcaster, transport, levelService, logger, onMoveResult, onSessionActive, finalizeSession, moveTimeoutMs = 20000 }: any) {
+  constructor({ players, rooms, broadcaster, transport, levelService, logger, onMoveResult, onSessionActive, finalizeSession, moveTimeoutMs = 10000 }: any) {
     Object.assign(this, { players, rooms, broadcaster, transport, levelService, logger, onMoveResult, onSessionActive, finalizeSession, moveTimeoutMs });
     this.pendingMoves = new Map();
     this.moveHistory = new Map();

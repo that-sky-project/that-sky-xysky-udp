@@ -213,7 +213,7 @@ No configuration field stores the mutable runtime room identity.
 | `room.tick_rate` | `10` | `--tick-rate`: integer 1–1000 |
 | `room.max_packet_bytes` | `16384` | `--max-packet-bytes`: integer 1–33554432 |
 | `room.bad_packet_limit` | `8` | `--bad-packet-limit`: integer 1–1000000 |
-| `room.move_timeout_ms` | `20000` | `--move-timeout-ms`: integer 1–2147483647 |
+| `room.move_timeout_ms` | `10000` | `--move-timeout-ms`: integer 1–2147483647 |
 | `room.player_state_decode` | `full` | `--player-state-decode`: full/basic |
 | `qwd.url` | `""` | `--qwd-url`: empty, ws:// or wss:// |
 | `qwd.token` | `""` | Bearer token sent with the upgrade; required when the manager sets `http.apiToken` |

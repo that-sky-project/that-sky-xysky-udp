@@ -26,7 +26,7 @@ test('default config is explicit, reusable, serializable and excludes runtime id
   assert.deepEqual(config.room, {
     host: '0.0.0.0', port: 19132, publicUri: '127.0.0.1:19132', publicHost: '127.0.0.1', publicPort: 19132,
     maxPeers: 64, channels: 2, tickRate: 10, maxPacketBytes: 16384,
-    badPacketLimit: 8, moveTimeoutMs: 20000, playerStateDecode: 'full'
+    badPacketLimit: 8, moveTimeoutMs: 10000, playerStateDecode: 'full'
   });
   assert.deepEqual(config.qwd, { url: '', token: '' });
   assert.deepEqual(config.metrics, { enabled: false, host: '127.0.0.1', port: 9100 });

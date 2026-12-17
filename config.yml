@@ -29,8 +29,8 @@ room:
   # Malformed-packet limit before closing a session: 1-1000000, default 8.
   bad_packet_limit: 8
   # Revert a stuck MOVING session to ACTIVE after this many ms.
-  # 1-2147483647 (Node timer limit), default 20000.
-  move_timeout_ms: 20000
+  # 1-2147483647 (Node timer limit), default 10000.
+  move_timeout_ms: 10000
   # full (default): decode complete PlayerState; basic: stateKind, position, velocity.
   # First frame per player is always full to detect the client layout.
   player_state_decode: full

@@ -51,7 +51,7 @@ export const roomSchema = z.strictObject({
   tick_rate: boundedInteger(1, 1000, 10, 'Synchronization ticks per second, 1-1000. Upper bound prevents sub-millisecond timers.'),
   max_packet_bytes: boundedInteger(1, 33554432, 16384, 'Maximum accepted client packet bytes, 1-33554432 (32 MiB ENet packet ceiling).'),
   bad_packet_limit: boundedInteger(1, 1000000, 8, 'Malformed-packet count before closing a session, 1-1000000.'),
-  move_timeout_ms: boundedInteger(1, 2147483647, 20000, 'Milliseconds before reverting a stuck MOVING session to ACTIVE, 1-2147483647 (Node timer limit).'),
+  move_timeout_ms: boundedInteger(1, 2147483647, 10000, 'Milliseconds before reverting a stuck MOVING session to ACTIVE, 1-2147483647 (Node timer limit).'),
   player_state_decode: z.enum(['full', 'basic']).default('full').describe('PlayerState decode depth: full reads the complete record; basic reads stateKind, position and velocity. First frame is always full for layout detection.')
 }).describe('Immutable room configuration. Room identity is created and managed by the runtime, not stored in config.');
 
