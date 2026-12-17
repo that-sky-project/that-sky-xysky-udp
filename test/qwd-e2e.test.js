@@ -14,7 +14,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import net from 'node:net'
 import path from 'node:path'
@@ -23,6 +23,13 @@ import { QwdClient } from '../src/qwd/QwdClient.ts'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const managerRoot = path.resolve(here, '../../qwd')
+const managerEntry = path.join(managerRoot, 'dist', 'main.js')
+// The manager lives in the sibling QWD repository and must be built there.
+// A standalone checkout cannot run this cross-repository test, so skip it
+// instead of failing on a missing spawn target.
+const managerMissing = existsSync(managerEntry)
+  ? false
+  : `QWD manager not found at ${managerEntry}; check out and build the sibling qwd project`
 const TOKEN = 'integration-token'
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -62,14 +69,22 @@ const startManager = async (port) => {
     ].join('\n')
   )
 
-  const child = spawn(process.execPath, ['dist/main.js', configPath], {
+  const child = spawn(process.execPath, [managerEntry, configPath], {
     cwd: managerRoot,
     stdio: ['ignore', 'pipe', 'pipe']
   })
   let output = ''
+  let spawnError
   child.stdout.on('data', chunk => { output += String(chunk) })
   child.stderr.on('data', chunk => { output += String(chunk) })
-  await until(() => output.includes('listening on'), 'manager listen')
+  child.once('error', error => { spawnError = error })
+  try {
+    await until(() => spawnError !== undefined || output.includes('listening on'), 'manager listen')
+  } catch (error) {
+    if (spawnError) throw new Error(`failed to start QWD manager: ${spawnError.message}`)
+    throw error
+  }
+  if (spawnError) throw new Error(`failed to start QWD manager: ${spawnError.message}`)
   return {
     output: () => output,
     stop: () =>
@@ -82,7 +97,7 @@ const startManager = async (port) => {
   }
 }
 
-test('node and manager agree on the control plane end to end', { timeout: 60_000 }, async t => {
+test('node and manager agree on the control plane end to end', { timeout: 60_000, skip: managerMissing }, async t => {
   const port = await freePort()
   const manager = await startManager(port)
   t.after(() => manager.stop())
