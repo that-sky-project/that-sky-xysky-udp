@@ -6,11 +6,21 @@ export const TELEMETRY_FULL_RESYNC_MS = 10_000
 export const TELEMETRY_PLAYER_KEEPALIVE_MS = 2_000
 
 /**
- * Every active player in the room is reported as `ACTIVE`: a MOVING player is
- * still physically in the room until the move lands; the status field exists so
- * the manager can tell a transitional observation from a settled one.
+ * Every player still physically inside the room, including one currently
+ * MOVING. A MOVING session has not landed at the destination yet and remains
+ * in this room's roster until it arrives or returns; omitting it from
+ * telemetry made the manager's roster shrink during a migration and let the
+ * planner choose a new target for the same group. The status field tells the
+ * manager which of those players is a settled move candidate.
  */
 const ACTIVE_STATUS: PlayerStatus = 'ACTIVE'
+const MOVING_STATUS: PlayerStatus = 'MOVING'
+
+function telemetryPlayers (players: any) {
+  if (typeof players.list === 'function') return players.list()
+  if (typeof players.listActive === 'function') return players.listActive()
+  return []
+}
 
 export class QwdTelemetry {
 
@@ -62,7 +72,7 @@ export class QwdTelemetry {
     const now = this.now()
     if (now - this.lastPublishedAt < TELEMETRY_INTERVAL_MS) return false
     this.lastPublishedAt = now
-    const active = this.players.listActive()
+    const active = telemetryPlayers(this.players)
     const authorities = new Map()
     if (this.levels) {
       for (const player of active) authorities.set(player.levelId, this.levels.getAuthority(player.levelId))
@@ -71,6 +81,9 @@ export class QwdTelemetry {
       const fields = player.playerDelta.decodedState?.fields
       const playerId = player.uuid.toString()
       const sessionId = player.session?.id
+      const moving = typeof player.session?.isActive === 'function'
+        ? !player.session.isActive()
+        : false
       return {
         playerId,
         // The wire schema (protocol SessionId) is a non-empty string; the local
@@ -78,7 +91,7 @@ export class QwdTelemetry {
         // manager rejects the whole snapshot/delta as invalid.
         sessionId: sessionId === undefined || sessionId === null ? undefined : String(sessionId),
         lvSeq: player.lvSeq,
-        status: ACTIVE_STATUS,
+        status: moving ? MOVING_STATUS : ACTIVE_STATUS,
         levelId: player.levelId,
         position: fields?.position ? [...fields.position] : undefined,
         velocity: fields?.move?.velocity ? Math.hypot(...fields.move.velocity) : undefined,

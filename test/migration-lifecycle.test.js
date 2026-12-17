@@ -259,14 +259,17 @@ test('affinity bonds freeze at receive: recycled native ids cannot reattribute t
   assert.deepEqual(entry.affinity, {}, 'the frozen edge is bound to the departed session, not the recycled native id')
 })
 
-test('a bonded peer moving out keeps the frozen edge without entering the telemetry roster', () => {
+test('a bonded peer moving out stays in the telemetry roster with MOVING status and keeps the frozen edge', () => {
   const f = fixture(); const a = f.join('a'); const b = f.join('b')
   messages(f).handle(a.session, affinityMsg([{ netPlayerId: b.id, value: 255 }]))
   b.session.transition(ConnectionState.MOVING)
   const t = telemetryProbe(f); t.full()
   const entries = t.frames.at(-1).players
   assert.deepEqual(entries.find(player => player.playerId === 'a').affinity, { b: 1 })
-  assert.equal(entries.some(player => player.playerId === 'b'), false)
+  const moving = entries.find(player => player.playerId === 'b')
+  assert.ok(moving, 'the MOVING player is still physically in this room and must stay visible to the manager')
+  assert.equal(moving.status, 'MOVING')
+  assert.equal(entries.find(player => player.playerId === 'a').status, 'ACTIVE')
 })
 
 test('move.commit refuses to split a bonded pair before any MoveGame is sent', () => {
@@ -402,7 +405,7 @@ test('telemetry never late-resolves raw affinity native ids', () => {
   assert.deepEqual(frames[0].players.map(player => player.isHost), [false, false])
 })
 
-test('telemetry retains resolved affinity to a physically present MOVING session', () => {
+test('telemetry includes physically present MOVING sessions with MOVING status', () => {
   const source = { id: 1, uuid: { toString: () => 'a' }, session: { id: 8, isActive: () => true },
     lvSeq: 1, levelId: 10, lastSeenAt: 0, playerDelta: { decodedState: null, stats: {} },
     lastAffinity: { type: 7, entries: [{ netPlayerId: 2, value: 255 }], resolved: [{ uuid: 'b', sessionId: '9', value: 255 }], complete: true, trailingBytes: 0, bytes: 0, updatedAt: 0 } }
@@ -412,6 +415,7 @@ test('telemetry retains resolved affinity to a physically present MOVING session
   const telemetry = new QwdTelemetry({ players: { list: () => [source, movingPeer], listActive: () => [source], getByUuid: id => id === 'b' ? movingPeer : source },
     now: () => 0, publishTelemetry: (players, seq, framing) => frames.push({ players, seq, framing }) })
   telemetry.publish()
-  assert.deepEqual(frames[0].players.map(player => player.playerId), ['a'])
+  assert.deepEqual(frames[0].players.map(player => player.playerId), ['a', 'b'])
+  assert.deepEqual(frames[0].players.map(player => player.status), ['ACTIVE', 'MOVING'])
   assert.deepEqual(frames[0].players[0].affinity, { b: 1 })
 })
