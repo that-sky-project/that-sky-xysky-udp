@@ -5,6 +5,7 @@ export class RoomServer {
   declare logger: any;
   declare reservations: any;
   declare tickLoop: any;
+  declare snapshotLoop: any;
   declare transport: any;
   declare players: any;
   declare tick: any;
@@ -19,12 +20,13 @@ export class RoomServer {
   #fatalReported = false
   #listeners
 
-  constructor ({ identity, transport, qwd, tickLoop, tick, peerHandler,
+  constructor ({ identity, transport, qwd, tickLoop, snapshotLoop, tick, peerHandler,
     sessions, players, reservations, migrationRosters, logger, onFatalError }: any) {
     this.identity = identity
     this.transport = transport
     this.qwd = qwd
     this.tickLoop = tickLoop
+    this.snapshotLoop = snapshotLoop
     this.tick = tick
     this.peerHandler = peerHandler
     this.sessions = sessions
@@ -71,6 +73,7 @@ export class RoomServer {
       await this.qwd.start()
       if (this.#state !== 'starting') throw new Error('Room startup cancelled')
       this.tickLoop.start()
+      this.snapshotLoop?.start()
       this.#state = 'running'
     } catch (error) {
       try { await this.stop() } catch (cleanupError) {
@@ -97,6 +100,7 @@ export class RoomServer {
       // every epoch's command callbacks before mutable room state is cleared.
       const qwdStopped = Promise.resolve().then(() => this.qwd.stop())
       qwdStopped.catch(() => {}) // Observed immediately; aggregated below after tick lanes drain.
+      if (this.snapshotLoop) await attempt(() => this.snapshotLoop.stop())
       await attempt(() => this.tickLoop.stop())
       await attempt(() => this.tick.stop())
       await attempt(() => qwdStopped)

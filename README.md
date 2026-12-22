@@ -162,6 +162,7 @@ node src/main.js \
 | `--max-peers <COUNT>` | ENet connection slots, 1-4095 |
 | `--channels <COUNT>` | ENet channels, 1-255 |
 | `--tick-rate <HZ>` | Synchronization ticks/sec, 1-1000 |
+| `--snapshot-interval-ms <MS>` | Override Pong / PlayerState / ACK cadence, 0-1000 ms |
 | `--max-packet-bytes <BYTES>` | Accepted client packet bytes, 1-33554432 |
 | `--bad-packet-limit <COUNT>` | Malformed-packet limit, 1-1000000 |
 | `--move-timeout-ms <MS>` | Stuck-MOVING timeout, 1-2147483647 ms |
@@ -211,6 +212,7 @@ No configuration field stores the mutable runtime room identity.
 | `room.max_peers` | `64` | `--max-peers`: integer 1–4095; joined players remain capped at 8 |
 | `room.channels` | `2` | `--channels`: integer 1–255 |
 | `room.tick_rate` | `10` | `--tick-rate`: integer 1–1000 |
+| `room.snapshot_interval_ms` | `0` | `--snapshot-interval-ms`: 0 follows the room tick (100 ms by default); 1–1000 sets a separate Pong → PlayerState → ACK interval without changing room maintenance. |
 | `room.max_packet_bytes` | `16384` | `--max-packet-bytes`: integer 1–33554432 |
 | `room.bad_packet_limit` | `8` | `--bad-packet-limit`: integer 1–1000000 |
 | `room.move_timeout_ms` | `10000` | `--move-timeout-ms`: integer 1–2147483647 |

@@ -1,13 +1,6 @@
-import { PacketIds } from '../../protocol/PacketIds.ts';
+import type { ConnectionSession } from '../ConnectionSession.ts';
+import type { NetTimeService } from '../NetTimeService.ts';
 
-export function handlePing(session: any, payload: any, { broadcaster, clock }: any) {
-  const now = clock();
-  broadcaster.send(session, {
-    id: PacketIds.NetTimePong,
-    payload: {
-      requestId: payload.requestId,
-      serverTime: now,
-      offset: 0
-    }
-  });
+export function handlePing(session: ConnectionSession, payload: { requestId: number }, { netTime }: { netTime: NetTimeService }) {
+  netTime.receive(session, payload.requestId);
 }

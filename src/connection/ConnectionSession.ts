@@ -14,6 +14,7 @@ export class ConnectionSession {
   declare peerId: any;
   declare state: any;
   declare badPackets: any;
+  readonly pendingPings: { requestId: number; receivedAt: number }[] = [];
 
   declare player: any;
   declare connMagic: any;
@@ -52,6 +53,7 @@ export class ConnectionSession {
       });
     }
     this.state = nextState;
+    if (nextState !== ConnectionState.ACTIVE) this.pendingPings.length = 0;
     this.closed = nextState === ConnectionState.CLOSED;
     return this.state;
   }

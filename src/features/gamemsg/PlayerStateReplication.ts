@@ -10,6 +10,9 @@ import {
 import { PLAYER_STATE_MAX_BYTES, SNAPSHOT_MAX_DATA_BYTES } from '../../protocol/snapshot/constants.ts';
 
 const DECODE_WARN_INTERVAL_MS = 30_000;
+const MAX_SAMPLE_AGE_MS = 2_000;
+
+type BatchEntry = { bytes: Buffer; movingSample?: Buffer };
 
 function partialPlayerState(raw: any) {
   if (!raw || raw.length < 13) return null;
@@ -27,8 +30,8 @@ export class PlayerStateReplication {
   declare rosterWarned: any;
   declare stateDecode: any;
   declare decodeWarnAt: any;
-  declare flushScheduled: any;
   declare encodedStates: any;
+  private readonly deliveredMotion = new WeakMap<object, WeakSet<Buffer>>();
   declare delivery: any;
   declare stats: any;
   declare decodeDumpSignatures: any;
@@ -43,7 +46,6 @@ export class PlayerStateReplication {
     this.decodeWarnAt = new WeakMap();
     this.decodeDumpSignatures = new Set();
     this.rosterWarned = new WeakSet();
-    this.flushScheduled = false;
     this.stats = {
       received: 0,
       decodeFailures: 0,
@@ -73,11 +75,9 @@ export class PlayerStateReplication {
     this.count('received');
     if (decoded.data.length > PLAYER_STATE_MAX_BYTES) {
       this.warn({ playerId: source.id, stateBytes: decoded.data.length, max: PLAYER_STATE_MAX_BYTES }, 'ignored oversized PlayerState');
-      source.playerDelta.rawState = null;
+      source.playerDelta.clearSample();
       return;
     }
-    source.playerDelta.rawState = decoded.data;
-    source.playerDelta.relayPending = true;
     try {
       source.playerDelta.decodedState = this.decode(source, decoded.data);
       if (source.playerDelta.decodedState.complete) {
@@ -93,22 +93,6 @@ export class PlayerStateReplication {
       source.playerDelta.decodedState = partialPlayerState(decoded.data);
       this.reportDecodeFailure(source, decoded, payload, error);
     }
-    this.scheduleFlush();
-  }
-
-  scheduleFlush() {
-    if (this.flushScheduled) return;
-    this.flushScheduled = true;
-    const run = () => {
-      this.flushScheduled = false;
-      try {
-        this.flush();
-      } catch (error) {
-        this.logger?.error?.({ err: error }, 'player state relay flush failed');
-      }
-    };
-    if (typeof queueMicrotask === 'function') queueMicrotask(run);
-    else setImmediate(run);
   }
 
   decode(player: any, data: any) {
@@ -196,31 +180,20 @@ export class PlayerStateReplication {
     }
   }
 
-  sync() {
-    const players = this.delivery.activePlayers();
+  sync(players = this.delivery.activePlayers()) {
+    const now = Date.now();
+    const entries = new Map<number, BatchEntry>();
     for (const player of players) {
       for (const channel of [player.playerDelta, player.levelDelta]) {
         if (!channel.resyncRequired) continue;
         channel.resyncRequired = false;
-        channel.writer?.forceKeyframe?.();
+        channel.writer.forceKeyframe();
         this.count('forcedKeyframes');
-        if (channel === player.playerDelta) channel.relayPending = true;
         this.logger.debug?.({ playerId: player.id, levelId: player.levelId },
           'snapshot window unrecoverable; forced raw keyframe');
       }
-    }
-    this.flush();
-  }
-
-  flush() {
-    const players = this.delivery.activePlayers();
-    if (players.length < 2) return 0;
-    const pending = players.filter((player: any) => player.playerDelta?.relayPending);
-    if (pending.length === 0) return 0;
-
-    const entries = [];
-    for (const player of pending) {
-      player.playerDelta.relayPending = false;
+      const { lastSampleAt, rawState } = player.playerDelta;
+      if (!rawState?.length || lastSampleAt === undefined || now - lastSampleAt > MAX_SAMPLE_AGE_MS) continue;
       const raw = this.serializedState(player);
       if (!raw?.length) continue;
       const entryBytes = 5 + raw.length;
@@ -231,9 +204,12 @@ export class PlayerStateReplication {
       const header = Buffer.allocUnsafe(5);
       header.writeUInt8(player.id, 0);
       header.writeUInt32LE(raw.length, 1);
-      entries.push({ player, bytes: Buffer.concat([header, raw], entryBytes) });
+      const state = player.playerDelta.decodedState;
+      const velocity = state?.parsed ? state.fields.move?.velocity : undefined;
+      const moving = Array.isArray(velocity) && velocity.some(v => Number.isFinite(v) && v !== 0);
+      entries.set(player.id, { bytes: Buffer.concat([header, raw], entryBytes), movingSample: moving ? raw : undefined });
     }
-    if (entries.length === 0) return 0;
+    if (!players.length) return;
     this.stats.flushes += 1;
 
     // PlayerState is room-wide; RPC/level data use different recipient policies.
@@ -249,27 +225,52 @@ export class PlayerStateReplication {
         }
         continue;
       }
-      let batch: any[] = [], batchBytes = 0;
-      const flushBatch = () => {
-        if (!batch.length) return;
-        const frame = target.playerDelta.write(Buffer.concat(batch, batchBytes));
-        if (frame) {
-          this.delivery.snapshot(target, GameMsgType.PlayerStateDelta, frame);
-          this.stats.frames += 1;
-        }
-        batch = []; batchBytes = 0;
-      };
-      for (const { player, bytes } of entries) {
-        if (player === target) continue;
-        if (!rosterIds.has(player.id)) {
-          this.count('rosterFiltered');
-          continue;
-        }
-        if (batchBytes + bytes.length > SNAPSHOT_MAX_DATA_BYTES) flushBatch();
-        batch.push(bytes); batchBytes += bytes.length;
+      for (const id of entries.keys()) {
+        if (id !== target.id && !rosterIds.has(id)) this.count('rosterFiltered');
       }
-      flushBatch();
+      try {
+        this.sendBatch(target, rosterIds, entries);
+      } catch (err) {
+        target.playerDelta.resyncRequired = true;
+        this.warn({ playerId: target.id, err }, 'PlayerState batch send failed; scheduling a raw snapshot');
+      }
     }
-    return entries.length;
+  }
+
+  private sendBatch(target: any, rosterIds: Set<number>, entries: Map<number, BatchEntry>) {
+    const writer = target.playerDelta.writer;
+    let delivered = this.deliveredMotion.get(writer);
+    if (!delivered || target.playerDelta.needsRawSnapshot) {
+      delivered = new WeakSet<Buffer>();
+      this.deliveredMotion.set(writer, delivered);
+    }
+    const motion: Buffer[] = [];
+    let batch: Buffer[] = [];
+    let batchBytes = 0;
+    let continuation = false;
+    const send = () => {
+      if (!batch.length) return;
+      const frame = target.playerDelta.write(Buffer.concat(batch, batchBytes), { continuation });
+      if (!frame) throw new Error('PlayerState snapshot encoding failed');
+      const status = this.delivery.snapshot(target, GameMsgType.PlayerStateDelta, frame);
+      if (typeof status === 'number' && status < 0) throw new Error('PlayerState snapshot send failed to queue');
+      this.stats.frames += 1;
+      continuation = true;
+      batch = [];
+      batchBytes = 0;
+    };
+    for (const id of rosterIds) {
+      if (id === target.id) continue;
+      const entry = entries.get(id);
+      if (!entry) continue;
+      const { bytes, movingSample } = entry;
+      if (movingSample && delivered.has(movingSample)) continue;
+      if (batchBytes + bytes.length > SNAPSHOT_MAX_DATA_BYTES) send();
+      batch.push(bytes);
+      if (movingSample) motion.push(movingSample);
+      batchBytes += bytes.length;
+    }
+    send();
+    for (const sample of motion) delivered.add(sample);
   }
 }

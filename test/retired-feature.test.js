@@ -125,14 +125,15 @@ test('ordinary player join/eviction preserves reservation, move, disconnect and 
 test('core tick synchronizes players and level data, expires holds, and stops without feature lanes', async () => {
   const calls = []
   const record = name => () => calls.push(name)
-  const tick = new RoomTick({ players: { size: 2 }, sessions: { size: 3 },
+  const tick = new RoomTick({ players: { size: 2, list: () => [] }, sessions: { size: 3 },
+    netTime: { flush: record('pongs') },
     metrics: { connectedPeers: { set: value => calls.push(value) }, onlinePlayers: { set: value => calls.push(value) } },
     migrationRosters: { expire: record('migration') }, reservations: { expire: record('reservations') },
     moveService: { expireStuckMoves: record('moves') },
     gameMessageService: { syncPlayerStates: record('players'), syncLevelData: record('levels'), sendSnapshotAcks: record('acks') },
     telemetry: { publish: record('telemetry') } })
   tick.tick()
-  assert.deepEqual(calls, ['migration', 'reservations', 'moves', 3, 2, 'players', 'levels', 'acks', 'telemetry'])
-  await tick.stop(); tick.tick()
-  assert.equal(calls.length, 9)
+  assert.deepEqual(calls, ['migration', 'reservations', 'moves', 3, 2, 'pongs', 'players', 'acks', 'levels', 'telemetry'])
+  await tick.stop(); tick.tick(); tick.syncSnapshots()
+  assert.equal(calls.length, 10)
 })

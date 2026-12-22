@@ -1,20 +1,19 @@
 export class TickLoop {
 
   declare logger: any;
-  declare tickRate: any;
+  declare intervalMs: number;
   declare onTick: any;
   #timer: any = null
   #inFlight: any = null
 
-  constructor ({ tickRate, onTick, logger }: any) {
-    this.tickRate = tickRate
+  constructor ({ tickRate, intervalMs, onTick, logger }: any) {
+    this.intervalMs = intervalMs ?? Math.max(1, Math.floor(1000 / tickRate))
     this.onTick = onTick
     this.logger = logger
   }
 
   start () {
     if (this.#timer !== null) return
-    const interval = Math.max(1, Math.floor(1000 / this.tickRate))
     this.#timer = setInterval(() => {
       if (this.#inFlight) return
       try {
@@ -27,7 +26,7 @@ export class TickLoop {
       } catch (error) {
         this.logger.error({ err: error }, 'tick failed')
       }
-    }, interval)
+    }, this.intervalMs)
   }
 
   async stop () {

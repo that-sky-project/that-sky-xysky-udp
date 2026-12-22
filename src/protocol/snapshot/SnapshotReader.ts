@@ -109,7 +109,11 @@ export class SnapshotReader {
     if (!baseEntry) {
       const wasWaiting = this.waitingForKeyframe;
       if (!wasWaiting) this.onStatus?.('nokeyframe');
-      this.window = [];
+      // Keep every baseline we still know. A client can reconnect or migrate
+      // while continuing its save sequence: the first delta may reference an
+      // unavailable old base, followed by a keyframe against our seeded seq=1
+      // (or another retained base). Clearing the window here would discard that
+      // recovery point and make every later frame fail until a raw frame (base_seq=0).
       this.waitingForKeyframe = true;
       if (!wasWaiting) this.onStatus?.('resyncstart');
       return { ok: false, reason: 'missing_base' };

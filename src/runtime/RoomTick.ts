@@ -1,4 +1,8 @@
+import { activePlayers } from '../domain/playerQueries.ts'
+import type { NetTimeService } from '../connection/NetTimeService.ts'
+
 export class RoomTick {
+  declare netTime: NetTimeService;
 
   declare metrics: any;
   declare levelService: any;
@@ -11,8 +15,9 @@ export class RoomTick {
   declare moveService: any;
   #closed = false
 
-  constructor ({ players, sessions, metrics, gameMessageService, moveService, levelService,
+  constructor ({ players, sessions, metrics, netTime, gameMessageService, moveService, levelService,
     reservations, migrationRosters, telemetry }: any) {
+    this.netTime = netTime
     this.players = players
     this.sessions = sessions
     this.metrics = metrics
@@ -24,7 +29,15 @@ export class RoomTick {
     this.telemetry = telemetry
   }
 
-  tick () {
+  syncSnapshots () {
+    if (this.#closed) return
+    const players = activePlayers(this.players)
+    this.netTime.flush(players)
+    this.gameMessageService.syncPlayerStates(players)
+    this.gameMessageService.sendSnapshotAcks(players)
+  }
+
+  tick (includeSnapshots = true) {
     if (this.#closed) return
     this.migrationRosters.expire()
     this.reservations.expire()
@@ -32,9 +45,8 @@ export class RoomTick {
     this.levelService?.expirePendingLevelResets()
     this.metrics.connectedPeers.set(this.sessions.size)
     this.metrics.onlinePlayers.set(this.players.size)
-    this.gameMessageService.syncPlayerStates()
+    if (includeSnapshots) this.syncSnapshots()
     this.gameMessageService.syncLevelData()
-    this.gameMessageService.sendSnapshotAcks()
     this.telemetry.publish()
   }
 

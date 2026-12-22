@@ -191,6 +191,8 @@ test('late old-session move result/finalization cannot remove reused pointer rep
 
 test('u8 level generations reject stale/equal conflicting levels, accept wrap and duplicate init', () => {
   const f = fixture(); const a = f.join('a', { levelChangeCount: 254 })
+  const levelChanges = []
+  f.levelService.onLevelChanged = () => { levelChanges.push([a.levelId, a.lvSeq]) }
   f.levelService.changeLevel(a.session, { levelId: 10, levelChangeCount: 254 })
   assert.equal(a.levelReady, true)
   f.levelService.changeLevel(a.session, { levelId: 11, levelChangeCount: 255 })
@@ -200,6 +202,7 @@ test('u8 level generations reject stale/equal conflicting levels, accept wrap an
   f.levelService.changeLevel(a.session, { levelId: 99, levelChangeCount: 0 })
   assert.equal(a.levelId, 12); assert.equal(a.lvSeq, 0)
   assert.equal(f.levels.getAuthorityVersion(12), version)
+  assert.deepEqual(levelChanges, [[11, 255], [12, 0]])
 })
 
 test('commit expected participant session/level/generation guard fails before sending', () => {

@@ -24,7 +24,6 @@ export class SnapshotWriter {
   declare maxFrameLength: any;
   declare writeCount: any;
   declare keyframeInterval: any;
-  declare forceNextKeyframe: any;
   constructor({
     keyframeInterval = 10,
     maxDataLength = SNAPSHOT_MAX_DATA_BYTES,
@@ -43,7 +42,6 @@ export class SnapshotWriter {
     this.writeCount = 0;
     this.resync = false;
     this.pendingAckSeq = null;
-    this.forceNextKeyframe = false;
     this.onStatus = undefined;
     this.stats = { emitted: 0, raw: 0, keyframes: 0, deltas: 0, dropped: 0, oversize: 0 };
   }
@@ -60,32 +58,20 @@ export class SnapshotWriter {
   }
 
   /** Generate the next frame. Oversized input is refused, never truncated. */
-  write(data: any) {
+  write(data: any, { continuation = false } = {}) {
     const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
     if (buf.length > this.maxDataLength) return this._fail('oversize');
     const newLen = buf.length;
 
-    if (this.window.length >= MAX_WINDOW) {
-      if (this.resync) {
-        this.onStatus?.('resyncfailed');
-        this.window = this.window.slice(0, MAX_WINDOW / 2);
-      } else {
-        this.resync = true;
-        this.window = [];
-        this.writeCount = 0;
-        this.nextSaveSeq = 1;
-        this.pendingAckSeq = null;
-        this.onStatus?.('resyncstart');
-      }
-    }
+    if (continuation && this.window.length) return this._emitDelta(buf, newLen);
 
-    if (this.forceNextKeyframe) {
-      this.forceNextKeyframe = false;
-      const frame = this.window.length === 0
-        ? this._emitRaw(buf, newLen)
-        : this._emitKeyframe(buf, newLen);
-      this.writeCount += 1;
-      return frame;
+    if (this.window.length >= MAX_WINDOW) {
+      const status = this.resync ? 'resyncfailed' : 'resyncstart';
+      this.resync = true;
+      this.window = [];
+      this.writeCount = 0;
+      this.pendingAckSeq = null;
+      this.onStatus?.(status);
     }
 
     const period = this.resync
@@ -101,12 +87,10 @@ export class SnapshotWriter {
 
   /** Acknowledge a previously emitted save_seq. */
   ack(seq: any) {
-    if (!this.window.some((entry: any) => entry.sequence === seq)) {
-      return false;
-    }
-    this.pendingAckSeq = null;
-    // Retain entries whose sequence >= seq (wrapping-safe for u8 range).
-    this.window = this.window.filter((e: any) => ((e.sequence - seq) & 0xff) <= 127);
+    const index = this.window.findIndex((entry: Snapshot) => entry.sequence === seq);
+    if (index < 0) return false;
+    this.window.length = index + 1;
+    if (index === 0) this.pendingAckSeq = null;
     if (this.resync) {
       this.resync = false;
       this.onStatus?.('resyncsuccess');
@@ -121,7 +105,6 @@ export class SnapshotWriter {
     this.writeCount = 0;
     this.resync = false;
     this.pendingAckSeq = null;
-    this.forceNextKeyframe = false;
     this.onStatus?.('forcedkeyframe');
   }
 
@@ -159,6 +142,7 @@ export class SnapshotWriter {
     out[1] = 0;
     out[2] = chk;
     buf.copy(out, 3, 0, newLen);
+    this.window = [];
     this._addToWindow(sv, buf.subarray(0, newLen));
     this._markAckRequired(sv);
     this.stats.raw += 1;

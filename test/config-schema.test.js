@@ -25,7 +25,7 @@ test('default config is explicit, reusable, serializable and excludes runtime id
   assert.deepEqual(config.logging, { level: 'info', pretty: true });
   assert.deepEqual(config.room, {
     host: '0.0.0.0', port: 19132, publicUri: '127.0.0.1:19132', publicHost: '127.0.0.1', publicPort: 19132,
-    maxPeers: 64, channels: 2, tickRate: 10, maxPacketBytes: 16384,
+    maxPeers: 64, channels: 2, tickRate: 10, snapshotIntervalMs: 0, maxPacketBytes: 16384,
     badPacketLimit: 8, moveTimeoutMs: 10000, playerStateDecode: 'full'
   });
   assert.deepEqual(config.qwd, { url: '', token: '' });
@@ -98,7 +98,7 @@ test('boolean values must actually be booleans; debug maps validate every value'
 test('all numeric fields have explicit bounds and reject coercible non-numbers', () => {
   for (const [key, min, max] of [
     ['port', 1, 65535], ['max_peers', 1, 4095], ['channels', 1, 255], ['tick_rate', 1, 1000],
-    ['max_packet_bytes', 1, 33554432], ['bad_packet_limit', 1, 1000000], ['move_timeout_ms', 1, 2147483647]
+    ['snapshot_interval_ms', 0, 1000], ['max_packet_bytes', 1, 33554432], ['bad_packet_limit', 1, 1000000], ['move_timeout_ms', 1, 2147483647]
   ]) {
     for (const value of [min, max]) assert.equal(configSchema.parse({ room: { [key]: value } }).room[key], value);
     for (const value of [min - 1, max + 1, 1.5, null, true, false, '10', '', NaN, Infinity]) {

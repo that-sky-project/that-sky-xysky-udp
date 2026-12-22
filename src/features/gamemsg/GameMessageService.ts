@@ -79,7 +79,7 @@ export class GameMessageService {
     }
   }
 
-  syncPlayerStates() { this.playerStates.sync(); }
+  syncPlayerStates(players = this.delivery.activePlayers()) { this.playerStates.sync(players); }
   syncLevelData() { this.levelData.sync(); }
   playerStateStats() { return this.playerStates.toApi(); }
   sendElect(target: any, authority: any, initialData: any) { this.levelData.sendElect(target, authority, initialData); }
@@ -87,10 +87,16 @@ export class GameMessageService {
     this.levelData.sendRevokeAndElect(levelId, revokedAuthority, nextAuthority, initialData, reason);
   }
 
-  sendSnapshotAcks() {
-    for (const target of this.delivery.activePlayers()) {
-      this.delivery.send(target, { type: GameMsgType.SnapshotAck, sourcePlayer: 0,
-        playerAckSeq: target.playerDelta.readAckSequence ?? 1, levelAckSeq: target.levelDelta.readAckSequence ?? 1 });
+  sendSnapshotAcks(players = this.delivery.activePlayers()) {
+    for (const target of players) {
+      try {
+        const result = this.delivery.send(target, { type: GameMsgType.SnapshotAck, sourcePlayer: 0,
+          playerAckSeq: target.playerDelta.readAckSequence ?? target.playerDelta.latestSequence(),
+          levelAckSeq: target.levelDelta.readAckSequence ?? target.levelDelta.latestSequence() });
+        if (typeof result === 'number' && result < 0) throw new Error('SnapshotAck send failed to queue');
+      } catch (err) {
+        this.logger?.warn?.({ playerId: target.id, err }, 'SnapshotAck send failed');
+      }
     }
   }
 }

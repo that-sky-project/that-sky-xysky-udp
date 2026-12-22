@@ -20,14 +20,14 @@ test('every CLI field maps to nested YAML-shaped overrides', () => {
     '--config', 'deploy/config.yml', '--host', '0.0.0.0', '--port=7777',
     '--public-uri', 'udp://203.0.113.10:5413', '--qwd-url', 'wss://qwd.example.com',
     '--log-level', 'debug', '--pretty', '--max-peers', '100', '--channels', '3',
-    '--tick-rate', '20', '--max-packet-bytes', '10000', '--bad-packet-limit', '10',
+    '--tick-rate', '20', '--snapshot-interval-ms', '150', '--max-packet-bytes', '10000', '--bad-packet-limit', '10',
     '--move-timeout-ms', '30000', '--player-state-decode', 'basic',
     '--metrics', '--metrics-host', '10.0.0.2', '--metrics-port', '9200'
   ]);
   assert.equal(cli.configFile, 'deploy/config.yml');
   assert.deepEqual(cli.overrides, {
     room: { host: '0.0.0.0', public_uri: 'udp://203.0.113.10:5413', player_state_decode: 'basic',
-      port: 7777, max_peers: 100, channels: 3, tick_rate: 20, max_packet_bytes: 10000,
+      port: 7777, max_peers: 100, channels: 3, tick_rate: 20, snapshot_interval_ms: 150, max_packet_bytes: 10000,
       bad_packet_limit: 10, move_timeout_ms: 30000 },
     qwd: { url: 'wss://qwd.example.com' }, logging: { level: 'debug', pretty: true },
     metrics: { enabled: true, host: '10.0.0.2', port: 9200 }

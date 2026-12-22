@@ -76,6 +76,13 @@
           "minimum": 1,
           "maximum": 1000
         },
+        "snapshot_interval_ms": {
+          "description": "NetTimePong, PlayerState and SnapshotAck interval in ms; 0 follows room.tick_rate.",
+          "default": 0,
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        },
         "max_packet_bytes": {
           "description": "Maximum accepted client packet bytes, 1-33554432 (32 MiB ENet packet ceiling).",
           "default": 16384,

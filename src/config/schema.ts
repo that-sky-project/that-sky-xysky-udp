@@ -49,6 +49,7 @@ export const roomSchema = z.strictObject({
   max_peers: boundedInteger(1, 4095, 64, 'ENet connection slots, 1-4095 (ENet peer-ID limit). Joined players remain capped at 8.'),
   channels: boundedInteger(1, 255, 2, 'ENet channel count, 1-255 (ENet limit).'),
   tick_rate: boundedInteger(1, 1000, 10, 'Synchronization ticks per second, 1-1000. Upper bound prevents sub-millisecond timers.'),
+  snapshot_interval_ms: boundedInteger(0, 1000, 0, 'NetTimePong, PlayerState and SnapshotAck interval in ms; 0 follows room.tick_rate.'),
   max_packet_bytes: boundedInteger(1, 33554432, 16384, 'Maximum accepted client packet bytes, 1-33554432 (32 MiB ENet packet ceiling).'),
   bad_packet_limit: boundedInteger(1, 1000000, 8, 'Malformed-packet count before closing a session, 1-1000000.'),
   move_timeout_ms: boundedInteger(1, 2147483647, 10000, 'Milliseconds before reverting a stuck MOVING session to ACTIVE, 1-2147483647 (Node timer limit).'),

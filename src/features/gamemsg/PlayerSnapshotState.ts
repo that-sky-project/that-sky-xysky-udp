@@ -12,15 +12,13 @@ export class PlayerSnapshotState {
   declare decodedState: any;
   declare onResyncRequired: any;
   declare stats: any;
-  declare relayPending: any;
+  declare lastSampleAt: number | undefined;
   declare decodeFields: any;
   constructor({ decodeFields = false, onResyncRequired }: any = {}) {
     this.decodeFields = decodeFields;
     this.onResyncRequired = onResyncRequired;
     this.resyncRequired = false;
-    this.relayPending = false;
-    this.rawState = null;
-    this.decodedState = null;
+    this.clearSample();
     this.readAckSequence = undefined;
     this.stats = {
       lastReadAt: undefined,
@@ -52,6 +50,12 @@ export class PlayerSnapshotState {
     });
   }
 
+  clearSample() {
+    this.lastSampleAt = undefined;
+    this.rawState = null;
+    this.decodedState = null;
+  }
+
   read(snapshot: any, payload: any) {
     const result = this.reader.read({ ...snapshot, payload });
     this.stats.lastReadAt = Date.now();
@@ -60,10 +64,11 @@ export class PlayerSnapshotState {
     this.stats.lastReadDataBytes = result.ok ? result.data.length : 0;
     this.stats.lastReadError = result.ok ? undefined : result.reason;
     if (!result.ok && result.reason === 'missing_base') {
-      this.rawState = null;
+      this.clearSample();
       this.readAckSequence = undefined;
     }
     if (result.ok) {
+      this.lastSampleAt = this.stats.lastReadAt;
       this.rawState = result.data;
       if (this.decodeFields) {
         try {
@@ -81,8 +86,12 @@ export class PlayerSnapshotState {
     return result;
   }
 
-  write(data: any) {
-    const frameBuf = this.writer.write(data);
+  get needsRawSnapshot() {
+    return this.writer.window.length === 0;
+  }
+
+  write(data: Buffer, options?: { continuation?: boolean }) {
+    const frameBuf = this.writer.write(data, options);
     if (!frameBuf) {
       this.stats.droppedWrites += 1;
       return undefined;
@@ -124,9 +133,7 @@ export class PlayerSnapshotState {
     this.stats.lastWriteStatus = 'reset';
     this.stats.droppedWrites = 0;
     this.resyncRequired = false;
-    this.relayPending = false;
-    this.rawState = null;
-    this.decodedState = null;
+    this.clearSample();
     this.readAckSequence = undefined;
     this._initReaderWriter();
   }

@@ -67,9 +67,9 @@ export class Player {
       : ((this.lvSeq + 1) & 0xff);
     this.levelChangeCount = this.lvSeq;
     this.levelReady = true;
-    if (!wasReady || previousLevelId !== this.levelId || previousGeneration !== this.lvSeq) {
-      this.lastAuthoritySync = undefined;
-    }
+    const generationChanged = previousLevelId !== this.levelId || previousGeneration !== this.lvSeq;
+    if (generationChanged) this.playerDelta.clearSample();
+    if (!wasReady || generationChanged) this.lastAuthoritySync = undefined;
     this.netVersion = netVersion;
     this.touch();
   }

@@ -30,6 +30,7 @@ export function createCli() {
     ['--max-peers <COUNT>', 'ENet connection slots (1-4095; joined players capped at 8)'],
     ['--channels <COUNT>', 'ENet channel count (1-255)'],
     ['--tick-rate <HZ>', 'Synchronization ticks per second (1-1000)'],
+    ['--snapshot-interval-ms <MS>', 'Pong / PlayerState / ACK interval (0 = room tick, 1-1000 ms = override)'],
     ['--max-packet-bytes <BYTES>', 'Maximum client packet bytes (1-33554432)'],
     ['--bad-packet-limit <COUNT>', 'Malformed packets before closing a session (1-1000000)'],
     ['--move-timeout-ms <MS>', 'Stuck-MOVING timeout (1-2147483647 ms)'],
@@ -82,7 +83,7 @@ export function parseCliArgs(argv: string[] = process.argv.slice(2)): ParsedCliA
   ]) set('room', key, options[option]);
   for (const [option, key] of [
     ['port', 'port'], ['maxPeers', 'max_peers'], ['channels', 'channels'],
-    ['tickRate', 'tick_rate'], ['maxPacketBytes', 'max_packet_bytes'],
+    ['tickRate', 'tick_rate'], ['snapshotIntervalMs', 'snapshot_interval_ms'], ['maxPacketBytes', 'max_packet_bytes'],
     ['badPacketLimit', 'bad_packet_limit'], ['moveTimeoutMs', 'move_timeout_ms']
   ]) set('room', key, options[option] === undefined ? undefined : numericValue(options[option]));
   set('qwd', 'url', options.qwdUrl);

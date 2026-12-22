@@ -148,6 +148,7 @@ node src/main.js \
 | `--max-peers <COUNT>` | ENet 连接槽，1–4095 |
 | `--channels <COUNT>` | ENet channel 数，1–255 |
 | `--tick-rate <HZ>` | 每秒同步 tick 数，1–1000 |
+| `--snapshot-interval-ms <MS>` | 单独设置 Pong / PlayerState / ACK 周期，0–1000 ms |
 | `--max-packet-bytes <BYTES>` | 接受的客户端数据包字节数，1–33554432 |
 | `--bad-packet-limit <COUNT>` | 坏包次数上限，1–1000000 |
 | `--move-timeout-ms <MS>` | MOVING 超时，1–2147483647 毫秒 |
@@ -192,6 +193,7 @@ YAML 编辑器可使用 `# yaml-language-server: $schema=./config.schema.json` �
 | `room.max_peers` | `64` | `--max-peers`：1–4095；已加入玩家仍限制为 8 |
 | `room.channels` | `2` | `--channels`：1–255 |
 | `room.tick_rate` | `10` | `--tick-rate`：1–1000 |
+| `room.snapshot_interval_ms` | `0` | `--snapshot-interval-ms`：0 跟随房间 tick（默认 100 ms）；1–1000 单独设置 Pong → PlayerState → ACK 周期，不改变房间维护频率。 |
 | `room.max_packet_bytes` | `16384` | `--max-packet-bytes`：1–33554432 |
 | `room.bad_packet_limit` | `8` | `--bad-packet-limit`：1–1000000 |
 | `room.move_timeout_ms` | `10000` | `--move-timeout-ms`：1–2147483647 |

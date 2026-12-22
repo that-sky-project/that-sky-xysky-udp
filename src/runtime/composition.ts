@@ -1,5 +1,6 @@
 import { PacketCodec } from '../protocol/PacketCodec.ts'
 import { ConnectionManager } from '../connection/ConnectionManager.ts'
+import { NetTimeService } from '../connection/NetTimeService.ts'
 import { PacketDispatcher } from '../connection/PacketDispatcher.ts'
 import { registerAllHandlers } from '../connection/handlers/index.ts'
 import { PlayerStore } from '../domain/PlayerStore.ts'
@@ -37,21 +38,18 @@ export function createRoomApplication ({ config, logger, metrics, onFatalError }
   const rooms = new RoomDirectory()
   const transport = new EnetServer({ ...room, logger })
   const broadcaster = new BroadcastService({ codec, transport, sessions, metrics, packetDebug })
-  const levelService = new LevelService({
-    players, levels, broadcaster, logger,
-    pendingResetTtlMs: room.moveTimeoutMs + 10_000
-  })
-
   // QWD callbacks are deferred until start; all domain services are complete then.
   let qwd: any
   const telemetry = new QwdTelemetry({ players, levels, publishTelemetry: (...args: any[]) => qwd.publishTelemetry(...args) })
-  // Local domain bus. Roster changes are not wire events in v2: they push a
-  // fresh mirror revision immediately, while everything else is a hint.
+  const pushRoster = () => { try { telemetry.pushNow() } catch {} }
+  const levelService = new LevelService({
+    players, levels, broadcaster, logger,
+    onLevelChanged: pushRoster,
+    pendingResetTtlMs: room.moveTimeoutMs + 10_000
+  })
+  // Roster changes publish a fresh mirror revision instead of a wire event.
   const publish = (event: any, data: any) => {
-    if (event === 'player.join' || event === 'player.leave') {
-      try { telemetry.pushNow() } catch {}
-      return
-    }
+    if (event === 'player.join' || event === 'player.leave') return pushRoster()
     return qwd.publish(event, data)
   }
   const reservations = new RoomReservations({ players, identity, publish })
@@ -91,9 +89,10 @@ export function createRoomApplication ({ config, logger, metrics, onFatalError }
       player.lastAuthoritySync = `${levelId}:${player.lvSeq}:${authority.id}:${levels.getAuthorityVersion(levelId)}`
     }
   })
+  const netTime = new NetTimeService({ broadcaster, logger })
   const dispatcher = new PacketDispatcher({ context: Object.freeze({
     joinService, levelService, gameMessageService, moveService,
-    broadcaster, logger, clock: () => Date.now() / 1000, transport,
+    broadcaster, logger, netTime, transport,
     finalizeSession: playerLifecycle.finalizeSession
   }) })
   registerAllHandlers(dispatcher)
@@ -127,12 +126,15 @@ export function createRoomApplication ({ config, logger, metrics, onFatalError }
     onTransportDropped: () => reservations.transportDropped()
   })
   const tick = new RoomTick({
-    players, sessions, metrics, gameMessageService, moveService, levelService,
+    players, sessions, metrics, netTime, gameMessageService, moveService, levelService,
     reservations, migrationRosters, telemetry
   })
-  const tickLoop = new TickLoop({ tickRate: room.tickRate, onTick: () => tick.tick(), logger })
+  const snapshotLoop = room.snapshotIntervalMs
+    ? new TickLoop({ intervalMs: room.snapshotIntervalMs, onTick: () => tick.syncSnapshots(), logger })
+    : null
+  const tickLoop = new TickLoop({ tickRate: room.tickRate, onTick: () => tick.tick(!snapshotLoop), logger })
   return new RoomServer({
-    identity, transport, qwd, tickLoop, tick, peerHandler,
+    identity, transport, qwd, tickLoop, snapshotLoop, tick, peerHandler,
     sessions, players, reservations, migrationRosters, logger, onFatalError
   })
 }

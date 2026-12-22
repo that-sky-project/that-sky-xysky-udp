@@ -14,11 +14,13 @@ export class LevelService {
   declare pendingLevelResets: any;
   declare broadcaster: any;
   declare now: any;
+  declare onLevelChanged?: () => void;
   constructor({
     players,
     levels,
     broadcaster,
     logger,
+    onLevelChanged,
     pendingResetTtlMs = DEFAULT_PENDING_RESET_TTL_MS,
     now = Date.now
   }: any) {
@@ -26,6 +28,7 @@ export class LevelService {
     this.levels = levels;
     this.broadcaster = broadcaster;
     this.logger = logger;
+    this.onLevelChanged = onLevelChanged;
     this.pendingResetTtlMs = pendingResetTtlMs;
     this.now = now;
     this.pendingLevelResets = new Map();
@@ -75,6 +78,7 @@ export class LevelService {
       return;
     }
 
+    this.onLevelChanged?.();
     const changedLevelPacket = {
       id: PacketIds.PlayerChangedLevel,
       payload: { playerId: player.id, levelId: player.levelId }

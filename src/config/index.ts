@@ -86,6 +86,7 @@ export function loadConfig(configFile: string | Record<string, unknown> = path.r
       maxPeers: parsed.room.max_peers,
       channels: parsed.room.channels,
       tickRate: parsed.room.tick_rate,
+      snapshotIntervalMs: parsed.room.snapshot_interval_ms,
       maxPacketBytes: parsed.room.max_packet_bytes,
       badPacketLimit: parsed.room.bad_packet_limit,
       moveTimeoutMs: parsed.room.move_timeout_ms,

@@ -11,6 +11,7 @@ import { PlayerStateReplication } from '../src/features/gamemsg/PlayerStateRepli
 import { PlayerSnapshotState } from '../src/features/gamemsg/PlayerSnapshotState.ts';
 import { SnapshotReader } from '../src/protocol/snapshot/SnapshotReader.ts';
 import { SnapshotWriter } from '../src/protocol/snapshot/SnapshotWriter.ts';
+import { fnv1a8 } from '../src/protocol/snapshot/fnv1a.ts';
 import { JoinService } from '../src/features/join/JoinService.ts';
 import { PlayerStore } from '../src/domain/PlayerStore.ts';
 import { LevelStateStore } from '../src/domain/LevelStateStore.ts';
@@ -93,7 +94,7 @@ test('PlayerState relay only sends ids the target roster contained', () => {
       levelDelta: new PlayerSnapshotState()
     };
     player.playerDelta.rawState = encodeDefault();
-    player.playerDelta.relayPending = true;
+    player.playerDelta.lastSampleAt = Date.now();
     player.playerDelta.decodedState = { partial: true };
     return player;
   }
@@ -233,6 +234,64 @@ test('forced keyframes emit a raw frame the reader accepts without any base', ()
   assert.equal(decoded.ok, true);
   assert.deepEqual(decoded.data, Buffer.from([4, 5, 6]));
   assert.equal(reader.waitingForKeyframe, false);
+});
+
+test('unknown pre-migration base does not discard seq=1 needed by the next keyframe', () => {
+  const statuses = [];
+  const reader = new SnapshotReader();
+  reader.onSync(status => statuses.push(status));
+
+  // A newly joined room has only its seeded empty seq=1 base. The first client
+  // delta may still refer to a base from the source room and must be ignored.
+  const stale = Buffer.from([0xAA, 0xBB, 0xCC]);
+  assert.deepEqual(reader.read({ sequence: 0, base: 120, checksum: fnv1a8(stale), payload: stale }), {
+    ok: false,
+    reason: 'missing_base'
+  });
+  assert.equal(reader.latestSequence(), 1, 'unknown base must not erase the seed keyframe base');
+  assert.equal(reader.waitingForKeyframe, true);
+
+  // This is the exact recovery shape seen after migration in the official
+  // capture: save_seq=2, base_seq=1. A fresh sender's first saved keyframe is
+  // encoded against its empty seq=1 seed, so the payload is the complete state.
+  const state = Buffer.from([0x01, 0x02, 0x03, 0x04]);
+  const writer = new SnapshotWriter();
+  const keyframe = writer.write(state);
+  assert.ok(keyframe);
+  assert.equal(keyframe[0], 2);
+  assert.equal(keyframe[1], 1);
+  assert.deepEqual(reader.read(keyframe), {
+    ok: true,
+    data: state,
+    ack: 2,
+    raw: false
+  });
+  assert.equal(reader.latestSequence(), 2);
+  assert.equal(reader.waitingForKeyframe, false);
+  assert.ok(statuses.includes('resyncstart'));
+  assert.ok(statuses.includes('resyncsuccess'));
+
+  const nextState = Buffer.from([0x01, 0x02, 0x09, 0x04]);
+  const delta = writer.write(nextState);
+  assert.ok(delta);
+  assert.equal(delta[0], 0, 'the next frame can resume as a delta');
+  assert.deepEqual(reader.read(delta).data, nextState);
+});
+
+test('missing middle-stream base preserves the last known snapshot', () => {
+  const reader = new SnapshotReader();
+  const writer = new SnapshotWriter();
+  const initial = Buffer.from([1, 2, 3]);
+  const raw = writer.write(initial);
+  assert.deepEqual(reader.read(raw).data, initial);
+
+  const unknownBase = Buffer.from([0xA1]);
+  assert.deepEqual(reader.read({ sequence: 0, base: 200, checksum: fnv1a8(unknownBase), payload: unknownBase }), {
+    ok: false,
+    reason: 'missing_base'
+  });
+  assert.equal(reader.latestSequence(), 2);
+  assert.equal(reader.waitingForKeyframe, true);
 });
 
 test('an RLE-expanded diff stays a base-referencing frame instead of a raw reset', () => {

@@ -24,6 +24,8 @@ room:
   channels: 1
   # Ticks per second: 1-1000, default 10 (no sub-millisecond timers).
   tick_rate: 10
+  # NetTimePong -> PlayerStateDelta -> SnapshotAck (0 = tick_rate, 1-1000 ms = override).
+  snapshot_interval_ms: 0
   # Accepted client packet bytes: 1-33554432 (32 MiB ENet limit), default 16384.
   max_packet_bytes: 16384
   # Malformed-packet limit before closing a session: 1-1000000, default 8.
