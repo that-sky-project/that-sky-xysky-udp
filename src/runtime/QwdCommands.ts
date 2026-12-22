@@ -20,8 +20,8 @@ const liveBondEntries = (player: any, players: any) => (player.lastAffinity?.res
 const bondedPeerConflict = (group: any, players: any) => {
   const moving = new Set(group.map((player: any) => player.uuid.toString()))
   const physical = players.list()
-  const levelOfUuid = new Map<string, number>()
-  for (const player of physical) levelOfUuid.set(player.uuid.toString(), player.levelId)
+  const byUuid = new Map<string, any>()
+  for (const player of physical) byUuid.set(player.uuid.toString(), player)
   for (const player of physical) {
     const playerId = player.uuid.toString()
     for (const entry of liveBondEntries(player, players)) {
@@ -30,11 +30,21 @@ const bondedPeerConflict = (group: any, players: any) => {
       // applies between players on the same level: a stale cross-level
       // affinity ("hand-holding" before a map change) must not block.
       if (moving.has(playerId) === moving.has(entry.uuid)) continue
-      const peerLevel = levelOfUuid.get(entry.uuid)
-      if (peerLevel !== undefined && player.levelId !== peerLevel) continue
-      return moving.has(playerId)
-        ? { playerId, bondedPeerId: entry.uuid }
-        : { playerId: entry.uuid, bondedPeerId: playerId }
+      const peer = byUuid.get(entry.uuid)
+      if (peer?.levelId !== undefined && player.levelId !== peer.levelId) continue
+      const outgoing = moving.has(playerId)
+      const describe = (member: any) => member === undefined ? undefined : { levelId: member.levelId, lvSeq: member.lvSeq }
+      return {
+        playerId: outgoing ? playerId : entry.uuid,
+        bondedPeerId: outgoing ? entry.uuid : playerId,
+        bondObserved: {
+          player: describe(outgoing ? player : peer),
+          peer: describe(outgoing ? peer : player),
+          affinityByte: entry.value,
+          affinityAt: player.lastAffinity?.updatedAt,
+          observedFrom: outgoing ? 'player' : 'peer',
+        },
+      }
     }
   }
   return undefined
@@ -161,7 +171,10 @@ const moveCommit = {
     }
     if (!manual) {
       const bonded = bondedPeerConflict(group, context.players)
-      if (bonded) return fail(ErrorCode.CONFLICT, 'bonded peer not included in move', bonded)
+      if (bonded) return fail(ErrorCode.CONFLICT, 'bonded peer not included in move', {
+        ...bonded,
+        bondObserved: { ...bonded.bondObserved, roomVersion: context.telemetry?.version, at: Date.now() }
+      })
     }
     const toRoomUuid = TgcUuid.isText(data.toRoomUuid) ? data.toRoomUuid : destinationUuid(data.toRoomId)
     if (!toRoomUuid) return fail(ErrorCode.BAD_REQUEST, 'invalid destination room uuid', { toRoomId: data.toRoomId })

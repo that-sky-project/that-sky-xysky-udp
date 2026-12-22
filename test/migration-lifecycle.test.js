@@ -283,9 +283,24 @@ test('move.commit refuses to split a bonded pair before any MoveGame is sent', (
   assert.equal(result.code, 4009)
   assert.equal(result.data.message, 'bonded peer not included in move')
   assert.equal(result.data.playerId, 'a'); assert.equal(result.data.bondedPeerId, 'b')
+  assert.deepEqual(result.data.bondObserved, {
+    player: { levelId: 10, lvSeq: 1 }, peer: { levelId: 10, lvSeq: 1 },
+    affinityByte: 255, affinityAt: result.data.bondObserved.affinityAt, observedFrom: 'player', roomVersion: 3, at: result.data.bondObserved.at,
+  })
+  assert.ok(result.data.bondObserved.at >= result.data.bondObserved.affinityAt)
   assert.equal(f.sent.length, before)
   assert.equal(a.session.state, ConnectionState.ACTIVE)
   assert.equal(f.moves.listPending().length, 0)
+})
+
+test('a stale hard-bond edge does not block an isolated cross-level player', () => {
+  const f = fixture(); const a = f.join('a'); const b = f.join('b')
+  messages(f).handle(a.session, affinityMsg([{ netPlayerId: b.id, value: 255 }]))
+  f.levelService.changeLevel(b.session, { levelId: 11, levelChangeCount: 2 })
+  assert.equal(b.levelId, 11); assert.equal(b.lvSeq, 2)
+  const result = commit(f, { playerIds: ['a'] })
+  assert.equal(result.code, 0)
+  assert.deepEqual(result.data.movedPlayerIds, ['a'])
 })
 
 test('a bond to a MOVING peer is never waived by the churn state', () => {
