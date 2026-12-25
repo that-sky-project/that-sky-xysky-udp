@@ -273,6 +273,14 @@ stateDiagram-v2
     MOVING --> CLOSED: move disconnect
 ```
 
-## License
+## License & Derivative Works
 
-[GNU Affero General Public License v3.0](LICENSE).
+This project is licensed under the **[GNU Affero General Public License v3.0 (AGPL-3.0-only)](LICENSE)**.
+
+Any secondary development, redistribution, network deployment of a modified version, or project that carries or incorporates code from this repository must comply with AGPL-3.0 and the following attribution terms (pursuant to AGPL-3.0 Sections 4–6, Section 7(b)–(c), and Section 13):
+
+1. **Same license & source disclosure**: Any derivative work or work carrying code from this repository must be licensed as a whole under AGPL-3.0. When conveying source or executable/binary releases, you must preserve the verbatim `LICENSE` file and provide the complete Corresponding Source under AGPL-3.0.
+2. **Remote network interaction (AGPL-3.0 Section 13)**: If you modify this program and operate it so users interact with it remotely over a network (for example, hosting a modified UDP room server), you must prominently offer all users interacting with it remotely the opportunity to receive the Corresponding Source of your modified version free of charge from a network server.
+3. **Modification notices**: Modified versions must carry prominent notices stating that you modified the software and giving the relevant date, and must be clearly distinguished from the upstream project without misrepresenting origin or implying official endorsement (AGPL-3.0 Sections 5(a) & 7(c)).
+4. **Prominent upstream attribution (no hidden notice files)**: Upstream project attribution — including the project name (`XYSKY UDP`), upstream repository URL (`https://github.com/that-sky-project/that-sky-xysky-udp-team`), and license (`AGPL-3.0`) — must be preserved **prominently** in the derivative project's primary `README` (and any user-facing documentation or Appropriate Legal Notices). **Do not** bury or hide upstream attribution in obscure or standalone notice files (such as placing it only in a root `NOTICE` file or a nested/hidden notice file while omitting it from the primary `README`) (AGPL-3.0 Section 7(b)).
+5. **Carrying partial code**: Reusing or embedding modules (such as protocol codecs, snapshot compression, `PlayerState` parsing, or room services) from this repository inside another project still subjects the resulting work to AGPL-3.0 and the prominent attribution rules above.
