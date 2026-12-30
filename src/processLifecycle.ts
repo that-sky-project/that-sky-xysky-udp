@@ -4,17 +4,42 @@ export function createProcessLifecycle({ logger, closeLogging, process: target =
   const resources: any[] = [];
   let shutdownTask: any;
   let exitCode = 0;
+  const startedAt = Date.now();
+
+  // Keep this path synchronous. It is also used when the logger transport has
+  // failed, so the last process-level clue still reaches the console/file
+  // wrapper that launched the executable.
+  const diagnostic = (event: any, extra: any = {}) => {
+    try {
+      const memory = typeof target.memoryUsage === 'function' ? target.memoryUsage() : undefined;
+      target.stderr.write(`${JSON.stringify({
+        event,
+        pid: target.pid,
+        ppid: target.ppid,
+        execPath: target.execPath,
+        argv: target.argv,
+        cwd: typeof target.cwd === 'function' ? target.cwd() : undefined,
+        uptimeMs: Date.now() - startedAt,
+        memory,
+        ...extra
+      })}\n`);
+    } catch {
+      // Diagnostics must never become a second failure during shutdown.
+    }
+  };
 
   const signal = (name: any) => {
     if (shutdownTask) {
-      target.stderr.write('Second shutdown signal received; exiting immediately.\n');
+      diagnostic('second_shutdown_signal', { signal: name });
       target.exit(1);
       return;
     }
+    diagnostic('shutdown_signal', { signal: name });
     void shutdown(name);
   };
   const fatal = (error: any, reason = 'fatal error') => {
     exitCode = 1;
+    diagnostic('fatal_error', { reason, error: serializeError(error) });
     logger.fatal({ err: error }, reason);
     return shutdown(reason, 1);
   };
@@ -22,7 +47,10 @@ export function createProcessLifecycle({ logger, closeLogging, process: target =
     SIGINT: () => signal('SIGINT'),
     SIGTERM: () => signal('SIGTERM'),
     uncaughtException: (error: any) => void fatal(error, 'uncaught exception'),
-    unhandledRejection: (reason: any) => void fatal(reason, 'unhandled rejection')
+    unhandledRejection: (reason: any) => void fatal(reason, 'unhandled rejection'),
+    warning: (warning: any) => diagnostic('process_warning', { warning: serializeError(warning) }),
+    beforeExit: (code: any) => diagnostic('before_exit', { code }),
+    exit: (code: any) => diagnostic('process_exit', { code })
   };
 
   for (const [event, listener] of Object.entries(listeners)) target.on(event, listener);
@@ -32,10 +60,12 @@ export function createProcessLifecycle({ logger, closeLogging, process: target =
     if (shutdownTask) return shutdownTask;
     shutdownTask = Promise.resolve().then(async () => {
       const deadline = setTimeout(() => {
-        target.stderr.write('Shutdown timed out; exiting immediately.\n');
+        diagnostic('shutdown_timeout', { reason, timeoutMs });
         target.exit(1);
       }, timeoutMs);
-      logger.info({ reason }, 'shutdown requested');
+      const details = { reason, pid: target.pid, ppid: target.ppid, uptimeMs: Date.now() - startedAt };
+      logger.info(details, 'shutdown requested');
+      diagnostic('shutdown_requested', details);
       try {
         for (const { name, stop } of [...resources].reverse()) {
           try {
@@ -49,10 +79,11 @@ export function createProcessLifecycle({ logger, closeLogging, process: target =
         await closeLogging();
       } catch (error) {
         exitCode = 1;
-        target.stderr.write(`Logging shutdown failed: ${error.message}\n`);
+        diagnostic('logging_shutdown_failed', { error: serializeError(error) });
       } finally {
         clearTimeout(deadline);
         for (const [event, listener] of Object.entries(listeners)) target.off(event, listener);
+        diagnostic('process_exit_requested', { code: exitCode });
         target.exit(exitCode);
       }
     });
@@ -68,4 +99,14 @@ export function createProcessLifecycle({ logger, closeLogging, process: target =
     shutdown,
     fatal
   };
+}
+
+function serializeError(error: any) {
+  if (error instanceof Error) return { name: error.name, message: error.message, stack: error.stack, cause: error.cause };
+  if (error === undefined || error === null) return error;
+  try {
+    return typeof error === 'object' ? { ...error, text: String(error) } : { text: String(error) };
+  } catch {
+    return { text: '<unserializable>' };
+  }
 }
