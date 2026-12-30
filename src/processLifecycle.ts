@@ -30,11 +30,11 @@ export function createProcessLifecycle({ logger, closeLogging, process: target =
 
   const signal = (name: any) => {
     if (shutdownTask) {
+      target.stderr.write('Second shutdown signal received; exiting immediately.\n');
       diagnostic('second_shutdown_signal', { signal: name });
       target.exit(1);
       return;
     }
-    diagnostic('shutdown_signal', { signal: name });
     void shutdown(name);
   };
   const fatal = (error: any, reason = 'fatal error') => {
@@ -60,12 +60,12 @@ export function createProcessLifecycle({ logger, closeLogging, process: target =
     if (shutdownTask) return shutdownTask;
     shutdownTask = Promise.resolve().then(async () => {
       const deadline = setTimeout(() => {
+        target.stderr.write('Shutdown timed out; exiting immediately.\n');
         diagnostic('shutdown_timeout', { reason, timeoutMs });
         target.exit(1);
       }, timeoutMs);
       const details = { reason, pid: target.pid, ppid: target.ppid, uptimeMs: Date.now() - startedAt };
       logger.info(details, 'shutdown requested');
-      diagnostic('shutdown_requested', details);
       try {
         for (const { name, stop } of [...resources].reverse()) {
           try {
@@ -83,7 +83,6 @@ export function createProcessLifecycle({ logger, closeLogging, process: target =
       } finally {
         clearTimeout(deadline);
         for (const [event, listener] of Object.entries(listeners)) target.off(event, listener);
-        diagnostic('process_exit_requested', { code: exitCode });
         target.exit(exitCode);
       }
     });
